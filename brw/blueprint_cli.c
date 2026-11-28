@@ -65,6 +65,7 @@ static void print_step(const struct bp_plan *plan, const struct bp_step *s, bool
         } else if (preview) field("status", "check-at-execution");
     }
     if (!s->skip_op && (s->op == BP_GIT_CLONE || s->op == BP_GIT_PULL)) {
+        field("ref", s->git_ref);
         if (preview) field("remoteStatus", "unverified");
         if (*s->git_commit) field("commit", s->git_commit);
     }

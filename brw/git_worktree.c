@@ -10,16 +10,67 @@ static const char *checked_commit(git_repository *repo, char commit[BRW_COMMIT_C
     return NULL;
 }
 
-const char *brw_clone_staged(const char *source, const char *stage, char commit[BRW_COMMIT_CAP])
+static const char branch_prefix[] = "refs/heads/";
+
+bool brw_git_branch_ref(const char *ref)
+{
+    int valid = 0;
+    return !ref || (!strncmp(ref, branch_prefix, sizeof branch_prefix - 1) &&
+                    ref[sizeof branch_prefix - 1] && !strstr(ref, "//") &&
+                    !git_reference_name_is_valid(&valid, ref) && valid);
+}
+
+/* The branch named HEAD must not alias the synthetic remote default ref. */
+static const char *clone_branch(git_repository **repo, const char *source, const char *stage, const char *ref)
+{
+    git_remote *remote = NULL;
+    git_reference *head = NULL;
+    const git_remote_head **refs;
+    size_t count;
+    const char *error = "clone-failed";
+    char *spec = (char *)ref; /* libgit2 borrows the refspec string. */
+    git_strarray specs = {&spec, 1};
+    if (git_repository_init(repo, stage, 0) < 0 ||
+        git_remote_create(&remote, *repo, "origin", source) < 0 ||
+        git_remote_fetch(remote, &specs, NULL, "brw clone") < 0 ||
+        git_remote_ls(&refs, &count, remote) < 0) goto done;
+    error = "missing-git-ref";
+    for (size_t i = 0; i < count; ++i) {
+        if (strcmp(ref, refs[i]->name)) continue;
+        error = "clone-failed";
+        if (!git_reference_create(&head, *repo, ref, &refs[i]->oid, 0, "brw clone") &&
+            !git_repository_set_head(*repo, ref) &&
+            !git_branch_set_upstream(head, "origin/HEAD")) {
+            git_checkout_options checkout;
+            git_checkout_options_init(&checkout, GIT_CHECKOUT_OPTIONS_VERSION);
+            checkout.checkout_strategy = GIT_CHECKOUT_SAFE;
+            if (!git_checkout_head(*repo, &checkout)) error = NULL;
+        }
+        break;
+    }
+done:
+    git_reference_free(head);
+    git_remote_free(remote);
+    return error;
+}
+
+const char *brw_clone_staged_ref(const char *source, const char *stage, const char *ref,
+                                 char commit[BRW_COMMIT_CAP])
 {
     git_repository *repo = NULL;
     git_config *config = NULL;
     if (!source || !*source || !stage || !*stage || !commit) return "invalid-git-input";
-    const char *error = "clone-failed";
-    git_clone_options options;
-    git_clone_options_init(&options, GIT_CLONE_OPTIONS_VERSION);
-    options.local = GIT_CLONE_NO_LOCAL;
-    if (!git_clone(&repo, source, stage, &options)) {
+    if (!brw_git_branch_ref(ref)) return "invalid-git-ref";
+    const char *error;
+    if (ref && !strcmp(ref, "refs/heads/HEAD")) error = clone_branch(&repo, source, stage, ref);
+    else {
+        git_clone_options options;
+        git_clone_options_init(&options, GIT_CLONE_OPTIONS_VERSION);
+        options.local = GIT_CLONE_NO_LOCAL;
+        if (ref) options.checkout_branch = ref + sizeof branch_prefix - 1;
+        error = git_clone(&repo, source, stage, &options) ? "clone-failed" : NULL;
+    }
+    if (!error) {
         error = checked_commit(repo, commit);
         if (!error && (git_repository_config(&config, repo) < 0 ||
                        git_config_set_bool(config, "brw.managed", 1) < 0))
@@ -28,6 +79,11 @@ const char *brw_clone_staged(const char *source, const char *stage, char commit[
     git_config_free(config);
     git_repository_free(repo);
     return error;
+}
+
+const char *brw_clone_staged(const char *source, const char *stage, char commit[BRW_COMMIT_CAP])
+{
+    return brw_clone_staged_ref(source, stage, NULL, commit);
 }
 
 static const char *clean_worktree(git_repository *repo)
@@ -105,7 +161,7 @@ done:
 }
 
 const char *brw_pull_worktree_scoped(const char *path, bool preview, char commit[BRW_COMMIT_CAP],
-                                    brw_git_scope scope, void *context)
+                                    brw_git_scope scope, void *context, const char *ref)
 {
     git_repository *repo = NULL;
     git_config *config = NULL;
@@ -117,6 +173,7 @@ const char *brw_pull_worktree_scoped(const char *path, bool preview, char commit
     size_t count;
     int managed = 0;
     if (!path || !*path || !commit) return "invalid-git-input";
+    if (!brw_git_branch_ref(ref)) return "invalid-git-ref";
     const char *error = "unmanaged-worktree";
     if (git_repository_open_ext(&repo, path, GIT_REPOSITORY_OPEN_NO_SEARCH, NULL) < 0 ||
         git_repository_is_bare(repo)) goto done;
@@ -131,20 +188,22 @@ const char *brw_pull_worktree_scoped(const char *path, bool preview, char commit
     error = "missing-upstream";
     if (git_repository_head(&head, repo) < 0 || !git_reference_is_branch(head) ||
         git_branch_upstream_remote(&remote_name, repo, git_reference_name(head)) < 0 ||
-        git_branch_upstream_merge(&merge, repo, git_reference_name(head)) < 0 ||
+        (!ref && git_branch_upstream_merge(&merge, repo, git_reference_name(head)) < 0) ||
         git_remote_lookup(&remote, repo, remote_name.ptr) < 0) goto done;
     error = clean_worktree(repo);
     if (error) goto done;
     if (!preview) {
         /* Use the advertised branch tip from this fetch, even if a stale
            tracking reference survived deletion of the upstream branch. */
-        git_strarray specs = {&merge.ptr, 1};
+        const char *target = ref ? ref : merge.ptr;
+        char *spec = (char *)target; /* libgit2 borrows the refspec strings. */
+        git_strarray specs = {&spec, 1};
         error = "fetch-failed";
         if (git_remote_fetch(remote, &specs, NULL, "brw pull") < 0 ||
             git_remote_ls(&refs, &count, remote) < 0) goto done;
         error = "missing-upstream";
         for (size_t i = 0; i < count; ++i) {
-            if (strcmp(merge.ptr, refs[i]->name)) continue;
+            if (strcmp(target, refs[i]->name)) continue;
             error = advance(repo, head, &refs[i]->oid);
             break;
         }
@@ -164,5 +223,5 @@ done:
 
 const char *brw_pull_worktree(const char *path, bool preview, char commit[BRW_COMMIT_CAP])
 {
-    return brw_pull_worktree_scoped(path, preview, commit, NULL, NULL);
+    return brw_pull_worktree_scoped(path, preview, commit, NULL, NULL, NULL);
 }

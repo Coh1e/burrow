@@ -220,6 +220,7 @@ void bp_plan_free(struct bp_plan *plan)
         free(s->url);
         free(s->search_snapshot);
         free(s->git_repository);
+        free(s->git_ref);
         free(s->sha256);
         free(s->skip_platform);
         free(s->skip_op);
@@ -525,7 +526,7 @@ static void add_step(JSContext *ctx, struct planner *p, JSValueConst obj, const 
         else if (!bp_valid_utf8(s->from, strlen(s->from))) fail(p, "invalid-utf8", location);
         break;
     case BP_GIT_CLONE:
-    case BP_GIT_PULL:
+    case BP_GIT_PULL: {
         s->path = field(ctx, obj, "path");
         if (!s->path || !bp_safe_path(s->path)) fail(p, "invalid-path", location);
         else if (s->op == BP_GIT_CLONE) {
@@ -534,7 +535,15 @@ static void add_step(JSContext *ctx, struct planner *p, JSValueConst obj, const 
                 !bp_valid_utf8(s->git_repository, strlen(s->git_repository)))
                 fail(p, "invalid-git-input", location);
         }
+        JSValue ref = JS_GetPropertyStr(ctx, obj, "ref");
+        if (!JS_IsUndefined(ref)) {
+            s->git_ref = copy_string(ctx, ref);
+            if (!s->git_ref || !bp_valid_utf8(s->git_ref, strlen(s->git_ref)))
+                fail(p, "invalid-git-ref", location);
+        }
+        JS_FreeValue(ctx, ref);
         break;
+    }
     case BP_DOWNLOAD: {
         s->path = field(ctx, obj, "path");
         char *url = field(ctx, obj, "url");
