@@ -4,11 +4,14 @@
 #include "digby_download.h"
 #include "json_utf8.h"
 #include "blueprint.h"
+#include "blueprint_edit.h"
 #include "blueprint_lock.h"
 #ifdef _WIN32
 #include "ssh_windows.h"
 #endif
 #include <stdio.h>
+#include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 static void field(const char *key, const char *value)
@@ -52,6 +55,15 @@ static void print_step(const struct bp_plan *plan, const struct bp_step *s, bool
     field("source", s->source);
     if (s->ssh) print_ssh(s->ssh);
     field("path", s->path);
+    if (!s->skip_op && s->op == BP_SEARCH) {
+        field("text", s->from);
+        if (s->search_snapshot) {
+            bool first = true;
+            fputs(",\"offsets\":[", stdout);
+            bp_print_search_offsets(s, &first);
+            putchar(']');
+        } else if (preview) field("status", "check-at-execution");
+    }
     if (!s->skip_op && (s->op == BP_GIT_CLONE || s->op == BP_GIT_PULL)) {
         if (preview) field("remoteStatus", "unverified");
         if (*s->git_commit) field("commit", s->git_commit);
@@ -236,7 +248,7 @@ int brw_blueprint_command(int argc, const char *const *argv)
     struct bp_run_result result = {.failure_source = detail};
     unsigned capabilities = (1u << BP_COPY) | (1u << BP_REPLACE) | (1u << BP_ENV) |
         (1u << BP_RUN) | (1u << BP_STATE) | (1u << BP_TOOL) | (1u << BP_DEFAULT) | (1u << BP_HOST) |
-        (1u << BP_UNPACK) | (1u << BP_PACK);
+        (1u << BP_UNPACK) | (1u << BP_PACK) | (1u << BP_SEARCH);
     if (digby_download_available()) capabilities |= 1u << BP_DOWNLOAD;
 #ifdef BRW_BP_NATIVE_INSTALL
     capabilities |= 1u << BP_INSTALL;

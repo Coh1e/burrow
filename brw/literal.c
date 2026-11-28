@@ -15,6 +15,18 @@ static int write_offset(FILE *output, size_t offset)
 #endif
 }
 
+size_t brw_literal_scan(const char *text, const char *needle, brw_literal_match visit, void *context)
+{
+    size_t length = strlen(needle), count = 0;
+    const char *match = text;
+    while ((match = strstr(match, needle)) != NULL) {
+        if (visit) visit((size_t)(match - text), context);
+        ++count;
+        match += length;
+    }
+    return count;
+}
+
 int brw_literal(FILE *output, const char *text, const char *needle,
                 const char *replacement, const size_t *expected)
 {

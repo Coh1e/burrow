@@ -18,10 +18,11 @@ endif()
 add_library(brw_blueprint_core STATIC blueprint_js.c blueprint_bundle.c)
 target_link_libraries(brw_blueprint_core PRIVATE brw_quickjs brw_verified_files digby)
 add_library(brw_blueprint STATIC blueprint_cli.c blueprint_lock.c blueprint_lock_${brw_file_backend}.c
-  blueprint_run.c blueprint_edit.c blueprint_${brw_file_backend}.c)
+  blueprint_run.c blueprint_${brw_file_backend}.c)
 target_link_libraries(brw_blueprint PRIVATE brw_blueprint_core digby digby_archive digby_download)
 target_include_directories(brw_blueprint PRIVATE "${bp_sha_source}")
 if(NOT WIN32)
+  target_sources(brw_blueprint PRIVATE blueprint_edit.c text_cli.c)
   target_include_directories(brw_blueprint PRIVATE "${archive_source}/libarchive")
   target_link_libraries(brw_blueprint PRIVATE archive_static)
 endif()
@@ -47,6 +48,8 @@ if(BUILD_TESTING)
     add_test(NAME blueprint_git COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/../tests/blueprint-git.py" "$<TARGET_FILE:brw>")
   endif()
+  add_test(NAME blueprint_text COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../tests/blueprint-text.py" "$<TARGET_FILE:brw>")
   add_test(NAME blueprint_unpack COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/../tests/blueprint-unpack.py" "$<TARGET_FILE:brw>")
   add_test(NAME blueprint_pack COMMAND "${Python3_EXECUTABLE}"

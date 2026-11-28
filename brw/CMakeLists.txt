@@ -126,6 +126,7 @@ add_custom_command(OUTPUT "${shim_header}"
   VERBATIM)
 
 add_library(brw_common OBJECT main_windows.c git_windows.c cleanup_windows.c evidence_windows.c source_windows.c
+  blueprint_edit.c blueprint_edit_windows.c text_cli.c
   download_windows.c paths_windows.c init_windows.c init_command_windows.c settings_command_windows.c
   output_windows.c ssh_command_windows.c blueprint_argv_windows.c "${shim_header}")
 target_include_directories(brw_common SYSTEM PRIVATE "${git_source}/include")
@@ -137,7 +138,7 @@ function(add_brw_cli target)
   add_dependencies(${target} brw_common)
   target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${archive_source}/libarchive")
   target_compile_definitions(${target} PRIVATE LIBARCHIVE_STATIC)
-  target_link_libraries(${target} PRIVATE digby digby_archive digby_download archive_static brw_worktree bcrypt winhttp advapi32 user32 shell32 ktmw32)
+  target_link_libraries(${target} PRIVATE digby digby_archive digby_download brw_verified_files archive_static brw_worktree bcrypt winhttp advapi32 user32 shell32 ktmw32 ntdll)
   if(BRW_BLUEPRINT)
     target_link_libraries(${target} PRIVATE brw_blueprint)
   endif()
