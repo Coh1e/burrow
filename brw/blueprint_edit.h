@@ -24,7 +24,11 @@ enum bp_output_match { BP_DISTINCT_OUTPUTS, BP_SAME_OUTPUT, BP_UNKNOWN_CASE };
 const char *bp_compare_output_case(const char *workspace, const char *a,
                                    const char *b, enum bp_output_match *match);
 const char *bp_validate_file_operands(const struct bp_step *s);
+const char *bp_file_step(const char *workspace, const struct bp_step *step, bool apply);
+void bp_print_search_offsets(const struct bp_step *step, bool *first);
 const char *bp_replace_text(FILE *stage, const struct bp_step *s, const char *text, size_t size);
+/* remaining bounds text retained for reporting across the whole plan. */
+const char *bp_search_text(const char *workspace, struct bp_step *step, size_t *remaining);
 /* A future input still participates in path and in-memory content checks.
    Only reads from the not-yet-created workspace directory are deferred. */
 enum bp_edit_input { BP_EDIT_SKIP, BP_EDIT_WORKSPACE, BP_EDIT_FUTURE };

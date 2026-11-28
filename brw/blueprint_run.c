@@ -314,6 +314,8 @@ const char *digby_run_blueprint(struct bp_plan *plan, const char *workspace, boo
     for (size_t i = 0; i < plan->count; ++i) {
         plan->steps[i].entry_status = BP_UNCHECKED;
         plan->steps[i].git_commit[0] = '\0';
+        free(plan->steps[i].search_snapshot);
+        plan->steps[i].search_snapshot = NULL;
         struct bp_state *state = plan->steps[i].state;
         if (state) {
             free(state->detected);
@@ -325,6 +327,8 @@ const char *digby_run_blueprint(struct bp_plan *plan, const char *workspace, boo
     const char *error = validate_ssh_plan(plan, preview, result);
     if (error) return error;
     bool follows_state = false;
+    bool workspace_may_change = false;
+    size_t search_remaining = BP_TEXT_LIMIT;
     size_t ready_after[BP_MAX_STEPS] = {0};
     size_t known_from = 0;
     for (size_t i = 0; i < plan->count; ++i) {
@@ -353,6 +357,8 @@ const char *digby_run_blueprint(struct bp_plan *plan, const char *workspace, boo
         } else if (s->op == BP_GIT_CLONE || s->op == BP_GIT_PULL) {
             if (!known_from && !ready_after[i]) error = bp_git_step(workspace, s, true);
 #endif
+        } else if (s->op == BP_SEARCH) {
+            if (!workspace_may_change && preview) error = bp_search_text(workspace, s, &search_remaining);
         } else if (s->state) {
             follows_state = true;
             error = validate_step(workspace, &s->state->check);
@@ -367,6 +373,7 @@ const char *digby_run_blueprint(struct bp_plan *plan, const char *workspace, boo
         /* A command can rearrange workspace inputs and published files. */
         if (s->op == BP_RUN || s->op == BP_GIT_CLONE || s->op == BP_GIT_PULL ||
             (s->state && s->state->has_change)) known_from = i + 1;
+        if (s->op != BP_SEARCH) workspace_may_change = true;
     }
     size_t segment_end = 0;
     bool earlier_effect = false, earlier_entry_effect = false;
@@ -410,7 +417,9 @@ const char *digby_run_blueprint(struct bp_plan *plan, const char *workspace, boo
         }
         if (step->skip_op) continue;
         bool started = false;
-        if (step->op == BP_TOOL) {
+        if (step->op == BP_SEARCH) {
+            if (!preview) error = bp_search_text(workspace, step, &search_remaining);
+        } else if (step->op == BP_TOOL) {
             earlier_effect = true;
             if (preview) continue;
             error = bp_apply_packages(plan->lock, i);

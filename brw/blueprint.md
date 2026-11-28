@@ -57,6 +57,7 @@ Both modules export a synchronous function returning steps. Relative ES imports 
 | --- | --- | --- |
 | `copy` | `payload`, `path` | Creates a new regular file from verified payload bytes. An existing destination fails. |
 | `replace` | `path`, `from`, `to`, `count` | Publishes the literal replacement after the non-overlapping match count equals the expected count. |
+| `search` | `path`, `text` | Reports zero-based UTF-8 byte offsets for non-overlapping literal matches. |
 | `env` | `name`, `value` | Sets the environment of the current brw process for subsequent actions. The calling shell keeps its own environment. |
 | `run` | `program`, `args` | Runs the program in the caller’s `--workspace` and waits for it to exit. Preview lists its arguments. |
 | `install` | `payload`, `name`, `version`, `entry` | On Windows, installs a verified native executable or supported archive through the package transaction and publishes its command entry. |
@@ -76,6 +77,17 @@ For example, declare `requires\trun` (with a tab) and list `build.cmake` as a pa
 The argument list accepts up to 128 entries, including at most one script reference. Digby resolves the reference from the declaring module and stages the verified bytes in a temporary file for this invocation. Scripts can use the working directory for project files. The temporary location contains only the standalone script. String arguments pass directly to the program, including empty strings and literal `|`. To execute a pipeline, select an interpreter such as `sh` with `["-c", scriptText]` or `powershell.exe` with `["-NoProfile", "-Command", scriptText]`. Child output goes to stderr so the CLI report remains readable on stdout. A failed launch or nonzero exit stops the plan.
 
 The planning runtime has no filesystem, process or network bindings. A bundle may declare up to 128 files. The reader limits the manifest to 128 KiB, each module to 1 MiB, each payload to 64 MiB and loaded member data to 128 MiB. Nested calls, plan size, JavaScript heap, stack and execution time are also bounded. An unavailable capability, invalid import or exceeded planning limit fails before application.
+
+## Search and replace workspace text
+
+Declare `requires<TAB>search` or `requires<TAB>replace` in the manifest. Search reports `offsets`, including an empty array when nothing matches. Preview reports offsets when it can read the current input. It marks a search after a step that may change the workspace as `check-at-execution`.
+
+```text
+brw text search input.txt TOKEN --workspace project --json
+brw text replace input.txt TOKEN value --count 2 --workspace project --dry-run --json
+```
+
+The full CLI uses the same workspace-relative plan. `--workspace` defaults to the current directory. Replacement updates an existing file only when the expected count matches. Dry-run checks the input without writing. Blueprint retains up to 16 MiB of search text per plan, plus one terminator byte per step.
 
 ## Work with a Git repository
 

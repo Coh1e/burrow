@@ -252,7 +252,7 @@ static const char *write_file(int parent, const char *name, const struct bp_step
     return error;
 }
 
-static const char *file_op(const char *workspace, const struct bp_step *s, bool apply)
+const char *bp_file_step(const char *workspace, const struct bp_step *s, bool apply)
 {
     const char *error = bp_validate_file_operands(s);
     if (error) return error;
@@ -358,7 +358,7 @@ static const char *operation(const char *workspace, const struct bp_step *s, boo
     if (!workspace || !*workspace || !s) return "invalid-step";
     switch (s->op) {
     case BP_COPY:
-    case BP_REPLACE: return file_op(workspace, s, apply);
+    case BP_REPLACE: return bp_file_step(workspace, s, apply);
     case BP_RUN: return bp_run_command(workspace, s, apply, NULL, NULL);
     case BP_ENV:
         if (!bp_env_name(s->name) || !s->value) return "invalid-environment";

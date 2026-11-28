@@ -71,6 +71,8 @@ int wmain(int argc, wchar_t **argv)
         return brw_utf8_wcommand(argc - 2, argv + 2, brw_pack_command);
     if (!wcscmp(argv[1], L"download"))
         return brw_utf8_wcommand(argc - 2, argv + 2, brw_download_command);
+    if (!wcscmp(argv[1], L"text"))
+        return brw_utf8_wcommand(argc - 2, argv + 2, brw_text_command);
 #ifdef BRW_BLUEPRINT
     if (!wcscmp(argv[1], L"blueprint"))
         return brw_utf8_wcommand(argc - 2, argv + 2, brw_blueprint_command);
@@ -155,6 +157,7 @@ usage:
           "       " BRW_UNPACK_USAGE "\n"
           "       " BRW_PACK_USAGE "\n"
           "       " BRW_DOWNLOAD_USAGE "\n"
+          "       " BRW_TEXT_USAGE "\n"
 #ifdef BRW_BLUEPRINT
           "       " BRW_BLUEPRINT_USAGE "\n"
 #endif

@@ -218,6 +218,7 @@ void bp_plan_free(struct bp_plan *plan)
         }
         free_pack(s->pack);
         free(s->url);
+        free(s->search_snapshot);
         free(s->git_repository);
         free(s->sha256);
         free(s->skip_platform);
@@ -516,6 +517,13 @@ static void add_step(JSContext *ctx, struct planner *p, JSValueConst obj, const 
         if (!s->path || !bp_safe_path(s->path)) { fail(p, "invalid-path", location); return; }
     }
     switch (s->op) {
+    case BP_SEARCH:
+        s->path = field(ctx, obj, "path");
+        s->from = field(ctx, obj, "text");
+        if (!s->path || !bp_safe_path(s->path)) fail(p, "invalid-path", location);
+        else if (!s->from || !*s->from) fail(p, "invalid-text-step", location);
+        else if (!bp_valid_utf8(s->from, strlen(s->from))) fail(p, "invalid-utf8", location);
+        break;
     case BP_GIT_CLONE:
     case BP_GIT_PULL:
         s->path = field(ctx, obj, "path");

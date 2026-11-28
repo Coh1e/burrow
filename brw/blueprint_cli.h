@@ -9,6 +9,9 @@
 int bp_source_add(const char *name, const char *catalog);
 #endif
 int brw_blueprint_command(int argc, const char *const *argv);
+#define BRW_TEXT_USAGE "brw text search FILE TEXT | brw text replace FILE FROM TO --count N" \
+    " [--workspace DIRECTORY] [--dry-run] [--json]"
+int brw_text_command(int argc, const char *const *argv);
 #ifdef _WIN32
 #include <wchar.h>
 int brw_utf8_wcommand(int argc, wchar_t **argv, int (*command)(int, const char *const *));

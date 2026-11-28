@@ -1,6 +1,37 @@
 #include "blueprint_edit.h"
 #include <stdlib.h>
 
+static void print_offset(size_t offset, void *context)
+{
+    bool *first = context;
+    printf("%s%zu", *first ? "" : ",", offset);
+    *first = false;
+}
+
+void bp_print_search_offsets(const struct bp_step *step, bool *first)
+{
+    brw_literal_scan(step->search_snapshot, step->from, print_offset, first);
+}
+
+const char *bp_search_text(const char *workspace, struct bp_step *step, size_t *remaining)
+{
+    if (!bp_safe_path(step->path)) return "unsafe-output-path";
+    if (!step->from || !*step->from) return "invalid-text-step";
+    if (!bp_valid_utf8(step->from, strlen(step->from))) return "invalid-utf8";
+    char *text = NULL;
+    size_t size = 0;
+    const char *error = bp_read_workspace_text(workspace, step->path, &text, &size);
+    if (!error && size > *remaining) error = "text-result-limit";
+    if (!error && memchr(text, 0, size)) error = "binary-text";
+    if (!error && !bp_valid_utf8(text, size)) error = "invalid-utf8";
+    if (error) free(text);
+    else {
+        *remaining -= size;
+        step->search_snapshot = text;
+    }
+    return error;
+}
+
 const char *bp_validate_file_operands(const struct bp_step *s)
 {
     if (!bp_safe_path(s->path)) return "unsafe-output-path";
@@ -17,9 +48,9 @@ static const char *replacement_size(const struct bp_step *s, const char *text,
     if (size > BP_TEXT_LIMIT) return "text-limit";
     if (memchr(text, 0, size)) return "binary-text";
     if (!bp_valid_utf8(text, size)) return "invalid-utf8";
-    size_t from = strlen(s->from), to = strlen(s->to), matches = 0;
+    size_t from = strlen(s->from), to = strlen(s->to);
     if (!from) return "invalid-text-step";
-    for (const char *p = text; (p = strstr(p, s->from)) != NULL; p += from) ++matches;
+    size_t matches = brw_literal_scan(text, s->from, NULL, NULL);
     if (matches != s->count) return "text-match-count";
     if (to > from && matches > (BP_TEXT_LIMIT - size) / (to - from)) return "text-limit";
     *out_size = size - matches * from + matches * to;
