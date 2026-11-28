@@ -16,6 +16,8 @@ struct extraction {
     struct member *members; /* Sorted by case-insensitive portable path. */
     size_t count, capacity, expanded;
     struct digby_archive_stage *stage; /* NULL in preview. */
+    digby_archive_interrupt interrupt;
+    void *context;
 };
 
 static unsigned fold(unsigned char c)
@@ -117,12 +119,15 @@ const char *digby_pack_validate_operands(const struct digby_pack_plan *plan)
     return error;
 }
 
-static const char *read_body(struct archive *reader, FILE *out, size_t expected)
+static const char *read_body(struct archive *reader, FILE *out, size_t expected,
+                             const struct extraction *tree)
 {
     unsigned char block[16384];
     la_ssize_t n;
     size_t remaining = expected;
     while ((n = archive_read_data(reader, block, sizeof block)) > 0) {
+        const char *error = tree->interrupt ? tree->interrupt(tree->context) : NULL;
+        if (error) return error;
         if ((size_t)n > remaining) return "archive-data";
         if (out && fwrite(block, 1, (size_t)n, out) != (size_t)n) return "archive-output";
         remaining -= (size_t)n;
@@ -154,7 +159,7 @@ static const char *read_member(struct archive *reader, struct archive_entry *ite
     FILE *out = NULL;
     if (!error && tree->stage)
         error = digby_archive_entry(tree->stage, path, directory, (archive_entry_perm(item) & 0111) != 0, &out);
-    if (!error && !directory) error = read_body(reader, out, (size_t)size);
+    if (!error && !directory) error = read_body(reader, out, (size_t)size, tree);
     if (out && fclose(out) && !error) error = "archive-output";
     tree->expanded += (size_t)size;
     return error;
@@ -225,12 +230,13 @@ static la_ssize_t read_gzip(struct archive *reader, void *context, const void **
     return -1;
 }
 
-static const char *scan(const struct digby_archive_plan *plan, struct digby_archive_stage *stage)
+static const char *scan(const struct digby_archive_plan *plan, struct digby_archive_stage *stage,
+                        digby_archive_interrupt interrupt, void *context)
 {
     struct archive *reader = archive_read_new();
     if (!reader) return "out-of-memory";
     const char *error = NULL;
-    struct extraction tree = {.stage = stage};
+    struct extraction tree = {.stage = stage, .interrupt = interrupt, .context = context};
     bool gzip = plan->size >= 2 && plan->data[0] == 0x1f && plan->data[1] == 0x8b;
     struct gzip_source source = {0};
     bool gzip_open = false;
@@ -249,6 +255,7 @@ static const char *scan(const struct digby_archive_plan *plan, struct digby_arch
 
     size_t count = 0;
     while (!error) {
+        if (interrupt && (error = interrupt(context))) break;
         struct archive_entry *item = NULL;
         int status = archive_read_next_header(reader, &item);
         if (status == ARCHIVE_EOF) break;
@@ -260,7 +267,8 @@ static const char *scan(const struct digby_archive_plan *plan, struct digby_arch
     if (gzip_open) {
         /* TAR may stop before its padding or the last gzip trailer. */
         const void *unused;
-        if (!error) while (read_gzip(NULL, &source, &unused) > 0) { }
+        while (!error && read_gzip(NULL, &source, &unused) > 0)
+            if (interrupt) error = interrupt(context);
         if (source.error) error = source.error;
         if (inflateEnd(&source.stream) != Z_OK && !error) error = "archive-data";
     }
@@ -268,13 +276,20 @@ static const char *scan(const struct digby_archive_plan *plan, struct digby_arch
     return error;
 }
 
-const char *digby_archive_validate(const struct digby_archive_plan *plan)
+const char *digby_archive_validate(const struct digby_archive_plan *plan,
+                                    digby_archive_interrupt interrupt, void *context)
 {
     const char *error = check_operands(plan);
-    return error ? error : scan(plan, NULL);
+    return error ? error : scan(plan, NULL, interrupt, context);
 }
 
 const char *digby_archive_extract(const struct digby_archive_plan *plan, bool preview)
+{
+    return digby_archive_extract_controlled(plan, preview, NULL, NULL);
+}
+
+const char *digby_archive_extract_controlled(const struct digby_archive_plan *plan, bool preview,
+                                             digby_archive_interrupt interrupt, void *context)
 {
     const char *error = check_operands(plan);
     if (error) return error;
@@ -285,9 +300,9 @@ const char *digby_archive_extract(const struct digby_archive_plan *plan, bool pr
                       digby_archive_begin(workspace, plan->destination, &stage);
     bp_directory_close(workspace);
     if (error) return error;
-    error = scan(plan, stage);
+    error = scan(plan, stage, interrupt, context);
     if (stage) {
-        const char *finish = digby_archive_finish(stage, !error);
+        const char *finish = digby_archive_finish(stage, !error, interrupt, context);
         if (finish) return finish;
     }
     return error;

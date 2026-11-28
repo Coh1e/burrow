@@ -2,6 +2,7 @@
 #include "blueprint_lock.h"
 #include "digby_archive.h"
 #include "digby_download.h"
+#include "digby_download_io.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,10 +34,12 @@ static const char *read_value(FILE *stream, char **value)
 }
 
 static const char *command(const struct bp_lock *lock, const char *workspace, const struct bp_step *step,
-                           struct runtime_output *outputs, unsigned long *exit_code, bool *started)
+                           struct runtime_output *outputs, unsigned long *exit_code, bool *started,
+                           struct digby_cancel *control)
 {
     *started = false;
     struct bp_step command = *step;
+    command.cancel = control;
     char *args[BP_MAX_ARGS + 1] = {0};
     command.args = args;
     for (size_t i = 0; i < step->argc; ++i) {
@@ -123,7 +126,7 @@ static bool needs_output(const struct bp_step *command)
 }
 
 static const char *observe_state(const struct bp_lock *lock, const char *workspace, struct bp_state *state,
-                                 struct runtime_output *outputs, bool *started)
+                                 struct runtime_output *outputs, bool *started, struct digby_cancel *control)
 {
     struct bp_step check = state->check;
     if (state->required) {
@@ -136,7 +139,7 @@ static const char *observe_state(const struct bp_lock *lock, const char *workspa
         if (!check.capture_stdout) return "output-stage";
     }
     unsigned long code = 0;
-    const char *error = command(lock, workspace, &check, outputs, &code, started);
+    const char *error = command(lock, workspace, &check, outputs, &code, started, control);
     if (!error) {
         state->exit_code = code;
         state->has_exit_code = true;
@@ -156,15 +159,15 @@ static const char *observe_state(const struct bp_lock *lock, const char *workspa
 
 static const char *check_state(const struct bp_lock *lock, const char *workspace, struct bp_state *state,
                                struct runtime_output *outputs, bool preview, bool *started,
-                               bool *repair_completed)
+                               bool *repair_completed, struct digby_cancel *control)
 {
-    const char *error = observe_state(lock, workspace, state, outputs, started);
+    const char *error = observe_state(lock, workspace, state, outputs, started, control);
     if (error || state->status == BP_SATISFIED) return error;
     if (!state->has_change) return "host-requirement-unmet";
     if (preview) return NULL;
-    error = command(lock, workspace, &state->change, outputs, NULL, started);
+    error = command(lock, workspace, &state->change, outputs, NULL, started, control);
     if (error) return error;
-    error = observe_state(lock, workspace, state, outputs, started);
+    error = observe_state(lock, workspace, state, outputs, started, control);
     if (!error && state->status == BP_UNMET) error = "recheck-unmet";
     if (error) {
         *repair_completed = state->required != NULL;
@@ -249,7 +252,7 @@ static struct digby_pack_plan pack_plan(const char *workspace, const struct bp_s
 }
 
 static const char *preflight_pack(const char *workspace, struct bp_plan *plan, size_t start, size_t index,
-                                  bool defer_destination, bool preview)
+                                  bool defer_destination, bool preview, struct digby_cancel *control)
 {
     struct bp_step *step = &plan->steps[index];
     struct digby_pack_plan pack = pack_plan(workspace, step);
@@ -274,7 +277,7 @@ static const char *preflight_pack(const char *workspace, struct bp_plan *plan, s
         }
     }
     step->pack->pending = preview && pending;
-    return digby_pack_preflight(&pack, future, defer_destination);
+    return digby_pack_preflight(&pack, future, defer_destination, digby_cancel_checkpoint, control);
 }
 
 static struct digby_download_plan download_plan(const char *workspace, const struct bp_step *step)
@@ -307,8 +310,8 @@ static const char *validate_segment(const char *workspace, const struct bp_plan 
     return bp_validate_text_range(workspace, plan, start, end, inputs, failed);
 }
 
-const char *digby_run_blueprint(struct bp_plan *plan, const char *workspace, bool preview,
-                                struct bp_run_result *result)
+static const char *run_blueprint(struct bp_plan *plan, const char *workspace, bool preview,
+                                struct bp_run_result *result, struct digby_cancel *control)
 {
     *result = (struct bp_run_result){0};
     for (size_t i = 0; i < plan->count; ++i) {
@@ -333,6 +336,10 @@ const char *digby_run_blueprint(struct bp_plan *plan, const char *workspace, boo
     size_t known_from = 0;
     for (size_t i = 0; i < plan->count; ++i) {
         struct bp_step *s = &plan->steps[i];
+        if (control && digby_cancel_requested(control)) {
+            result->failure_source = s->source;
+            return "cancelled";
+        }
         if (s->skip_op || s->op == BP_TOOL || s->op == BP_DEFAULT || s->op == BP_SSH) continue;
         if (s->op == BP_DOWNLOAD) {
             const struct digby_download_plan download = download_plan(workspace, s);
@@ -345,9 +352,10 @@ const char *digby_run_blueprint(struct bp_plan *plan, const char *workspace, boo
         }
         if (s->op == BP_UNPACK) {
             const struct digby_archive_plan archive = archive_plan(workspace, s);
-            error = ready_after[i] ? digby_archive_validate(&archive) : digby_archive_extract(&archive, true);
+            error = ready_after[i] ? digby_archive_validate(&archive, digby_cancel_checkpoint, control) :
+                digby_archive_extract_controlled(&archive, true, digby_cancel_checkpoint, control);
         } else if (s->op == BP_PACK) {
-            error = preflight_pack(workspace, plan, known_from, i, ready_after[i] != 0, preview);
+            error = preflight_pack(workspace, plan, known_from, i, ready_after[i] != 0, preview, control);
         } else if (s->op == BP_DOWNLOAD) {
             if (!ready_after[i] && !known_from) {
                 const struct digby_download_plan download = download_plan(workspace, s);
@@ -355,7 +363,7 @@ const char *digby_run_blueprint(struct bp_plan *plan, const char *workspace, boo
             }
 #ifdef _WIN32
         } else if (s->op == BP_GIT_CLONE || s->op == BP_GIT_PULL) {
-            if (!known_from && !ready_after[i]) error = bp_git_step(workspace, s, true);
+            if (!known_from && !ready_after[i]) error = bp_git_step(workspace, s, true, NULL);
             else error = bp_git_validate_ref(s->git_ref);
 #endif
         } else if (s->op == BP_SEARCH) {
@@ -397,6 +405,11 @@ const char *digby_run_blueprint(struct bp_plan *plan, const char *workspace, boo
         }
         if (error || i == plan->count) break;
         struct bp_step *step = &plan->steps[i];
+        if (control && digby_cancel_requested(control)) {
+            result->failure_source = step->source;
+            error = "cancelled";
+            break;
+        }
         bool new_segment = i >= segment_end && !step->state;
         bool after_publish = !preview && i && i < segment_end &&
             (plan->steps[i-1].op == BP_UNPACK || publishes_file(plan->steps[i-1].op));
@@ -417,13 +430,18 @@ const char *digby_run_blueprint(struct bp_plan *plan, const char *workspace, boo
             }
         }
         if (step->skip_op) continue;
+        if (control && digby_cancel_requested(control)) {
+            result->failure_source = step->source;
+            error = "cancelled";
+            break;
+        }
         bool started = false;
         if (step->op == BP_SEARCH) {
             if (!preview) error = bp_search_text(workspace, step, &search_remaining);
         } else if (step->op == BP_TOOL) {
             earlier_effect = true;
             if (preview) continue;
-            error = bp_apply_packages(plan->lock, i);
+            error = bp_apply_packages(plan->lock, i, control);
         } else if (step->op == BP_DEFAULT) {
             bool matches = false, changed = false;
             if (preview && earlier_entry_effect) {
@@ -443,7 +461,7 @@ const char *digby_run_blueprint(struct bp_plan *plan, const char *workspace, boo
                 continue;
             }
             error = check_state(plan->lock, workspace, step->state, outputs, preview, &started,
-                                &result->repair_completed);
+                                &result->repair_completed, control);
             if (!error && step->state->status != BP_SATISFIED) earlier_effect = earlier_entry_effect = true;
         } else {
             earlier_effect = earlier_entry_effect = true;
@@ -458,19 +476,19 @@ const char *digby_run_blueprint(struct bp_plan *plan, const char *workspace, boo
                 if (started && ssh->result.remote_exit) error = "child-failed";
             } else if (step->op == BP_UNPACK) {
                 const struct digby_archive_plan archive = archive_plan(workspace, step);
-                error = digby_archive_extract(&archive, false);
+                error = digby_archive_extract_controlled(&archive, false, digby_cancel_checkpoint, control);
             } else if (step->op == BP_PACK) {
                 const struct digby_pack_plan pack = pack_plan(workspace, step);
-                error = digby_archive_pack(&pack, false);
+                error = digby_archive_pack_controlled(&pack, false, digby_cancel_checkpoint, control);
             } else if (step->op == BP_DOWNLOAD) {
                 const struct digby_download_plan download = download_plan(workspace, step);
-                error = digby_download(&download, false);
+                error = digby_download_controlled(&download, false, control);
 #ifdef _WIN32
             } else if (step->op == BP_GIT_CLONE || step->op == BP_GIT_PULL) {
-                error = bp_git_step(workspace, step, false);
+                error = bp_git_step(workspace, step, false, control);
 #endif
             } else if (step->op == BP_RUN) {
-                error = command(plan->lock, workspace, step, outputs, NULL, &started);
+                error = command(plan->lock, workspace, step, outputs, NULL, &started, control);
             } else error = bp_apply_step(workspace, step);
         }
         if (error) {
@@ -485,5 +503,16 @@ const char *digby_run_blueprint(struct bp_plan *plan, const char *workspace, boo
         }
         free(outputs[j].value);
     }
+    return error;
+}
+
+const char *digby_run_blueprint(struct bp_plan *plan, const char *workspace, bool preview,
+                                struct bp_run_result *result)
+{
+    *result = (struct bp_run_result){0};
+    struct digby_cancel *control = NULL;
+    const char *error = preview ? NULL : digby_cancel_begin(&control);
+    if (!error) error = run_blueprint(plan, workspace, preview, result, control);
+    if (control) digby_cancel_end(control);
     return error;
 }

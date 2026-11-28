@@ -215,10 +215,11 @@ static bool remove_member(HANDLE root, struct created_member *member)
     return removed;
 }
 
-const char *digby_archive_finish(struct digby_archive_stage *stage, bool publish_output)
+const char *digby_archive_finish(struct digby_archive_stage *stage, bool publish_output,
+                                 const char *(*before_publish)(void *context), void *context)
 {
-    const char *error = NULL;
-    if (publish_output) {
+    const char *error = publish_output && before_publish ? before_publish(context) : NULL;
+    if (!error && publish_output) {
         DWORD status = rename_sibling(stage->root, stage->name, false);
         if (status == ERROR_ALREADY_EXISTS || status == ERROR_FILE_EXISTS) error = "destination-exists";
         else if (status) error = status == ERROR_NOT_ENOUGH_MEMORY ? "out-of-memory" : "publish-directory";

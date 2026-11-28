@@ -1,4 +1,5 @@
 #include "blueprint_edit.h"
+#include "digby_cancel.h"
 #include "install_windows.h"
 #include "git_windows.h"
 #include "settings_backend_windows.h"
@@ -44,7 +45,8 @@ static bool git_scope_matches(void *context, const char *worktree, const char *m
            git_directory_matches(metadata, scope->metadata) && git_directory_matches(common, scope->metadata);
 }
 
-const char *bp_git_step(const char *workspace, struct bp_step *step, bool preview)
+const char *bp_git_step(const char *workspace, struct bp_step *step, bool preview,
+                         struct digby_cancel *control)
 {
     const bool cloning = step->op == BP_GIT_CLONE;
     wchar_t *path = wide(step->path), *repository = wide(step->git_repository), *leaf = NULL;
@@ -76,7 +78,7 @@ const char *bp_git_step(const char *workspace, struct bp_step *step, bool previe
     struct git_worktree_scope scope = {tree, metadata};
     char commit[BRW_COMMIT_CAP] = {0};
     error = brw_git_worktree(repository, git_path, preview, commit, cloning ? NULL : git_scope_matches,
-                             &scope, step->git_ref);
+                             &scope, step->git_ref, control);
     if (!error && !preview) memcpy(step->git_commit, commit, sizeof commit);
 done:
     if (metadata != INVALID_HANDLE_VALUE) CloseHandle(metadata);
@@ -263,10 +265,18 @@ static const char *launch_command(const struct bp_step *s, const wchar_t *cwd, w
     if (error || !apply) return error;
     CloseHandle(child.hThread);
     DWORD code = 0;
-    bool ok = WaitForSingleObject(child.hProcess, INFINITE) == WAIT_OBJECT_0 &&
-              GetExitCodeProcess(child.hProcess, &code);
+    DWORD wait;
+    bool interrupted = false;
+    while ((wait = WaitForSingleObject(child.hProcess, s->cancel ? 20 : INFINITE)) == WAIT_TIMEOUT) {
+        if (!digby_cancel_requested(s->cancel)) continue;
+        interrupted = TerminateProcess(child.hProcess, ERROR_CANCELLED) != 0;
+        wait = WaitForSingleObject(child.hProcess, interrupted ? INFINITE : 0);
+        break;
+    }
+    bool ok = wait == WAIT_OBJECT_0 && GetExitCodeProcess(child.hProcess, &code);
     CloseHandle(child.hProcess);
     if (!ok) return "child-wait";
+    if (interrupted) return "cancelled";
     if (exit_code) *exit_code = code;
     return code && !exit_code ? "child-failed" : NULL;
 }

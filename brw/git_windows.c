@@ -3,6 +3,7 @@
 #include "install_windows.h"
 #include "shim_windows.h"
 #include "json_utf8.h"
+#include "digby_download_io.h"
 #include <windows.h>
 #include <git2.h>
 #include <stdio.h>
@@ -16,7 +17,13 @@ struct git_command {
     brw_git_scope scope;
     void *scope_context;
     const char *ref;
+    const struct brw_git_cancel *cancel;
 };
+
+static bool git_cancelled(void *context)
+{
+    return digby_cancel_requested(context);
+}
 
 static char *utf8(const wchar_t *value)
 {
@@ -46,9 +53,10 @@ static const char *clone(struct git_command *cmd)
         if (n && n < BRW_PATH_CAP) source = absolute;
     }
     char *url = utf8(source), *path = utf8(stage);
-    const char *error = url && path ? brw_clone_staged_ref(url, path, cmd->ref, cmd->commit) : "invalid-path";
+    const char *error = url && path ? brw_clone_staged_ref(url, path, cmd->ref, cmd->commit, cmd->cancel) : "invalid-path";
     free(path);
     free(url);
+    if (!error && cmd->cancel && cmd->cancel->requested(cmd->cancel->context)) error = "cancelled";
     if (!error && !MoveFileExW(stage, cmd->directory, MOVEFILE_WRITE_THROUGH))
         error = "publish-clone-failed";
     if (error && GetFileAttributesW(stage) != INVALID_FILE_ATTRIBUTES && !brw_remove_git_stage(stage))
@@ -62,7 +70,7 @@ static const char *git_step(void *context, enum digby_operation op)
     if (op == DIGBY_GIT_CLONE) return clone(cmd);
     char *path = utf8(cmd->directory);
     const char *error = path ? brw_pull_worktree_scoped(path, cmd->preview, cmd->commit,
-                                                        cmd->scope, cmd->scope_context, cmd->ref) : "invalid-path";
+                                                        cmd->scope, cmd->scope_context, cmd->ref, cmd->cancel) : "invalid-path";
     free(path);
     return error;
 }
@@ -78,14 +86,21 @@ const char *brw_git_validate_ref(const char *ref)
 
 const char *brw_git_worktree(const wchar_t *source, const wchar_t *destination,
                             bool preview, char commit[BRW_COMMIT_CAP], brw_git_scope scope, void *context,
-                            const char *ref)
+                            const char *ref, struct digby_cancel *control)
 {
     commit[0] = '\0';
-    struct git_command cmd = {source, destination, commit, preview, scope, context, ref};
+    const bool own_control = !preview && !control;
+    const char *error = own_control ? digby_cancel_begin(&control) : NULL;
+    if (error) return error;
+    struct brw_git_cancel cancel = {git_cancelled, control};
+    struct git_command cmd = {source, destination, commit, preview, scope, context, ref, control ? &cancel : NULL};
     const struct digby_plan plan = {{source ? DIGBY_GIT_CLONE : DIGBY_GIT_PULL}, 1};
-    if (git_libgit2_init() < 0) return "git-init-failed";
-    const char *error = brw_git_branch_ref(ref) ? digby_execute(&plan, git_step, &cmd, NULL) : "invalid-git-ref";
-    git_libgit2_shutdown();
+    if (git_libgit2_init() < 0) error = "git-init-failed";
+    else {
+        error = brw_git_branch_ref(ref) ? digby_execute(&plan, git_step, &cmd, NULL) : "invalid-git-ref";
+        git_libgit2_shutdown();
+    }
+    if (own_control) digby_cancel_end(control);
     return error;
 }
 
@@ -113,7 +128,7 @@ int brw_git_command(size_t count, const wchar_t **args, bool json, bool preview)
         error = "invalid-git-input";
     char *ref = ref_arg ? utf8(ref_arg) : NULL;
     if (!error && ref_arg && !ref) error = "invalid-git-ref";
-    if (!error) error = brw_git_worktree(source, directory, preview, commit, NULL, NULL, ref);
+    if (!error) error = brw_git_worktree(source, directory, preview, commit, NULL, NULL, ref, NULL);
     if (error) {
         free(ref);
         return brw_report_plan(json, preview, "failed", &plan, error, 1);

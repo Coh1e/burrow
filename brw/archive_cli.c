@@ -1,6 +1,7 @@
 #include "archive_cli.h"
 #include "blueprint_bundle_io.h"
 #include "digby_archive.h"
+#include "digby_cancel.h"
 #include "json_utf8.h"
 #include "verified_file.h"
 #include <stdlib.h>
@@ -53,7 +54,10 @@ int brw_pack_command(int argc, const char *const *argv)
         free(inputs);
         return 1;
     }
-    const char *error = digby_archive_pack(&plan, preview);
+    struct digby_cancel *control = NULL;
+    const char *error = preview ? NULL : digby_cancel_begin(&control);
+    if (!error) error = digby_archive_pack_controlled(&plan, preview, digby_cancel_checkpoint, control);
+    if (control) digby_cancel_end(control);
     const char *status = error ? "failed" : preview ? "planned" : "applied";
     if (json) {
         printf("{\"operation\":\"pack\",\"status\":\"%s\",\"format\":", status);
@@ -106,12 +110,15 @@ int brw_unpack_command(int argc, const char *const *argv)
     unsigned char *data = NULL;
     size_t size = 0;
     const char *error = brw_valid_sha256(digest) ? NULL : "invalid-digest";
+    struct digby_cancel *control = NULL;
+    if (!error && !preview) error = digby_cancel_begin(&control);
     if (!error) error = brw_read_local_file(argv[0], BRW_PAYLOAD_LIMIT, &data, &size);
     if (!error && !brw_sha256_matches(data, size, digest)) error = "file-digest-mismatch";
     if (!error) {
         const struct digby_archive_plan plan = {data, size, workspace, argv[1]};
-        error = digby_archive_extract(&plan, preview);
+        error = digby_archive_extract_controlled(&plan, preview, digby_cancel_checkpoint, control);
     }
+    if (control) digby_cancel_end(control);
     free(data);
     const char *status = error ? "failed" : preview ? "planned" : "applied";
     if (json) {

@@ -59,6 +59,7 @@ struct bp_pack {
 enum bp_state_status { BP_UNCHECKED, BP_SATISFIED, BP_UNMET, BP_CHANGED, BP_DEFERRED };
 
 struct bp_step {
+    struct digby_cancel *cancel; /* Borrowed by a running local command. */
     struct bp_state *state; /* Owned by a state step. */
     struct bp_ssh *ssh; /* Owned by an SSH step. */
     struct bp_pack *pack; /* Owned by a pack step. */
@@ -148,7 +149,9 @@ const char *bp_validate_text_plan(const char *workspace, const struct bp_plan *p
                                   size_t *failed_step);
 const char *bp_apply_step(const char *workspace, const struct bp_step *step);
 #ifdef _WIN32
-const char *bp_git_step(const char *workspace, struct bp_step *step, bool preview);
+struct digby_cancel;
+const char *bp_git_step(const char *workspace, struct bp_step *step, bool preview,
+                         struct digby_cancel *control);
 const char *bp_git_validate_ref(const char *ref);
 #endif
 /* With apply false, validate without launching or writing exit_code. With apply

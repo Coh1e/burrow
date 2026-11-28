@@ -12,6 +12,7 @@ import sys
 import tarfile
 import tempfile
 import threading
+import time
 
 sys.dont_write_bytecode = True
 from archive_fixture import blueprint_args, fixture_env, invoke, sha, snapshot
@@ -270,6 +271,80 @@ def exercise_missing_curl(brw, root, server):
         assert server.connections() == connections, "missing transport attempted a connection"
 
 
+def exercise_cancel_running_step(brw, root):
+    work, kit = root / "workspace", root / "kit"
+    for directory in (work, kit, root / "temp"):
+        directory.mkdir(parents=True, exist_ok=True)
+    child_script = ("from pathlib import Path\nimport signal, time\n"
+                    "if hasattr(signal, 'SIGBREAK'): signal.signal(signal.SIGBREAK, signal.SIG_IGN)\n"
+                    "Path('started').touch()\n"
+                    "while not Path('release').exists(): time.sleep(0.01)\n").encode()
+    steps = [{"op": "run", "program": sys.executable, "args": [{"payload": "wait.py"}]},
+             {"op": "copy", "payload": "wait.py", "path": "unexpected"}]
+    module = ("export default () => " + json.dumps(steps)).encode()
+    (kit / "main.mjs").write_bytes(module)
+    (kit / "wait.py").write_bytes(child_script)
+    manifest = ("brw-blueprint-v1\nentry\tmain.mjs\nplatform\tany\narch\tany\n"
+                f"requires\trun\nrequires\tcopy\nmodule\tmain.mjs\t{sha(module)}\n"
+                f"payload\twait.py\t{sha(child_script)}\n").encode()
+    (kit / "blueprint.manifest").write_bytes(manifest)
+    args = blueprint_args(brw, kit, sha(manifest), work, "apply")
+    marker = root / "send-break"
+    if os.name == "nt":
+        args = [brw.with_name("brw_test_cancel.exe"), brw, marker, *args[1:]]
+    with subprocess.Popen(args, cwd=root, env=fixture_env(root), stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE) as process:
+        try:
+            deadline = time.monotonic() + 10
+            while not (work / "started").exists() and process.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert (work / "started").exists(), "first step did not start"
+            if os.name == "nt":
+                marker.touch()
+            else:
+                process.send_signal(signal.SIGINT)
+            out, err = process.communicate(timeout=15)
+            assert process.returncode == 1, (process.returncode, out, err)
+            report = json.loads(out)
+            assert (report["error"], report["detail"], report["completed"]) == (
+                "cancelled", "main.mjs[1]", 0), report
+            assert report["commandStarted"] and report["mayHaveSideEffects"], report
+            assert not (work / "unexpected").exists()
+        finally:
+            (work / "release").touch()
+            if process.poll() is None:
+                process.kill()
+
+
+def exercise_cancel_locked_tool(brw, root, server):
+    work, kit = root / "workspace", root / "kit"
+    for directory in (work, kit, root / "temp"):
+        directory.mkdir(parents=True, exist_ok=True)
+    catalog = root / "catalog"
+    artifact = server.url + "/held"
+    entry = "tool.exe" if os.name == "nt" else "tool"
+    catalog.write_bytes(f"brw-catalog-v1\ntool\t1\texe\t{artifact}\t{sha(DATA)}\t{entry}\t\n".encode("ascii"))
+    added = subprocess.run([brw, "source", "add", "test", catalog], cwd=root, env=fixture_env(root),
+                           capture_output=True, timeout=10)
+    assert added.returncode == 0, (added.stdout, added.stderr)
+    steps = [{"op": "tool", "registry": "test", "name": "tool", "version": "1"},
+             {"op": "copy", "payload": "marker", "path": "unexpected"}]
+    module = ("export default () => " + json.dumps(steps)).encode()
+    (kit / "main.mjs").write_bytes(module)
+    (kit / "marker").write_bytes(b"marker")
+    manifest = ("brw-blueprint-v1\nentry\tmain.mjs\nplatform\tany\narch\tany\n"
+                f"requires\ttool\nrequires\tcopy\nmodule\tmain.mjs\t{sha(module)}\n"
+                f"payload\tmarker\t{sha(b'marker')}\n").encode()
+    (kit / "blueprint.manifest").write_bytes(manifest)
+    lock_args = blueprint_args(brw, kit, sha(manifest), work, "apply")
+    lock_args[2] = "lock"
+    invoke(lock_args, root, 0)
+    report = interrupt_or_occupy(blueprint_args(brw, kit, sha(manifest), work, "apply"), root, server, True)
+    assert (report["error"], report["detail"], report["completed"]) == ("cancelled", "main.mjs[1]", 0), report
+    assert not (work / "unexpected").exists()
+    assert not any(path.is_file() for path in (root / "XDG_CACHE_HOME").rglob("*"))
+
+
 if __name__ == "__main__":
     brw = Path(sys.argv[1]).resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="brw-download-") as directory, serving() as server:
@@ -279,6 +354,8 @@ if __name__ == "__main__":
             for blueprint in (False, True):
                 exercise(brw, Path(directory) / f"{scenario}-{blueprint}", server, blueprint, scenario)
             print(f"{scenario}: CLI and Blueprint passed")
+        exercise_cancel_running_step(brw, Path(directory) / "cancel-running-step")
         if os.name == "posix":
             exercise_missing_curl(brw, Path(directory) / "missing-curl", server)
             print("missing curl: CLI and Blueprint refused before workspace writes")
+        exercise_cancel_locked_tool(brw, Path(directory) / "cancel-locked-tool", server)

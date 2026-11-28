@@ -22,7 +22,8 @@ const char *digby_archive_entry(struct digby_archive_stage *stage, const char *r
 /* Consumes the stage, including on failure. Publication never overwrites an
    existing destination. Rollback removes owned entries. A stage-changed or
    cleanup-stage error can leave the staging directory for inspection. */
-const char *digby_archive_finish(struct digby_archive_stage *stage, bool publish);
+const char *digby_archive_finish(struct digby_archive_stage *stage, bool publish,
+                                 const char *(*before_publish)(void *context), void *context);
 
 /* Stages one file beside its validated workspace-relative target for pack or download.
    Success returns an owned stage and its borrowed binary output stream.

@@ -1,4 +1,5 @@
 #include "blueprint_lock.h"
+#include "digby_cancel.h"
 #include "sha.h"
 #include <ctype.h>
 #include <stdlib.h>
@@ -411,6 +412,7 @@ static char *installed_artifact(const struct bp_package *p)
 struct fetch {
     const struct bp_package *p;
     char *location;
+    struct digby_cancel *control;
 };
 
 static const char *locate(const char *source, const char *catalog, void *context)
@@ -435,30 +437,32 @@ static const char *locate(const char *source, const char *catalog, void *context
 static const char *fetch_verified(FILE *file, void *context)
 {
     struct fetch *f = context;
-    const char *error = bp_fetch_artifact(f->location, file);
+    const char *error = bp_fetch_artifact(f->location, file, f->control);
     if (!error && (fflush(file) || fseek(file, 0, SEEK_SET) || !bp_matches_digest(file, f->p->digest)))
         error = "digest-mismatch";
-    return error;
+    return error ? error : digby_cancel_checkpoint(f->control);
 }
 
-const char *bp_apply_packages(struct bp_lock *lock, size_t step)
+const char *bp_apply_packages(struct bp_lock *lock, size_t step, struct digby_cancel *control)
 {
     if (!lock) return "unresolved-tool";
     for (size_t i = 0; i < lock->count; ++i) {
         struct bp_package *p = &lock->rows[i];
         if (p->first_step != step) continue;
+        const char *cancelled = digby_cancel_checkpoint(control);
+        if (cancelled) return cancelled;
         free(p->artifact);
         p->artifact = cache_path(p, false);
         p->reused = verified_path(p->artifact, p);
         if (p->reused) continue;
-        struct fetch f = {p, installed_artifact(p)};
+        struct fetch f = {p, installed_artifact(p), control};
         p->reused = f.location != NULL;
         const char *error = f.location ? NULL : bp_catalogs(locate, &f);
         if (!error && !f.location) error = "source-not-found";
         if (!error) {
             free(p->artifact);
             p->artifact = cache_path(p, true);
-            error = p->artifact ? bp_atomic_write(p->artifact, fetch_verified, &f) : "cache-directory";
+            error = p->artifact ? bp_atomic_write(p->artifact, fetch_verified, &f, control) : "cache-directory";
         }
         free(f.location);
         if (error) return error;
@@ -498,7 +502,7 @@ static char *preview_artifact(const struct bp_package *p)
     char *cache = cache_path(p, false);
     if (verified_path(cache, p)) return cache;
     free(cache);
-    struct fetch f = {p, NULL};
+    struct fetch f = {.p = p};
     if (!bp_catalogs(locate, &f) && f.location && !http_location(f.location) &&
         verified_path(f.location, p))
         return f.location;
@@ -684,7 +688,7 @@ const char *bp_prepare_lock(struct bp_plan *plan, const struct bp_bundle *bundle
         }
         lock->count = r.count;
         error = bind_tools(plan, lock, detail);
-        if (!error && generate) error = bp_atomic_write(path, write_lock, &r);
+        if (!error && generate) error = bp_atomic_write(path, write_lock, &r, NULL);
     }
     free_catalog(&r.candidates);
     free(path);

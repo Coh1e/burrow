@@ -23,7 +23,7 @@ const char *bp_prepare_lock(struct bp_plan *plan, const struct bp_bundle *bundle
                             const char *directory, const char *target, bool generate,
                             struct bp_lock *lock, char detail[BP_DETAIL_CAP]);
 void bp_lock_free(struct bp_lock *lock);
-const char *bp_apply_packages(struct bp_lock *lock, size_t step);
+const char *bp_apply_packages(struct bp_lock *lock, size_t step, struct digby_cancel *control);
 bool bp_package_id(const char *text);
 /* Match a legacy entry against the registered declarations of its package/version. */
 bool bp_registered_entry(const struct bp_package *requested, const char *version, const char *entry);
@@ -47,8 +47,8 @@ char *bp_cache_dir(bool create);
 char *bp_data_dir(void);
 FILE *bp_open_read(const char *path);
 typedef const char *(*bp_write_file)(FILE *file, void *context);
-const char *bp_atomic_write(const char *path, bp_write_file write, void *context);
-const char *bp_fetch_artifact(const char *location, FILE *file);
+const char *bp_atomic_write(const char *path, bp_write_file write, void *context, struct digby_cancel *control);
+const char *bp_fetch_artifact(const char *location, FILE *file, struct digby_cancel *control);
 char *bp_join(const char *dir, const char *name);
 extern const char bp_path_separator;
 /* Join a package identity to its parent using this platform's on-disk spelling. */
