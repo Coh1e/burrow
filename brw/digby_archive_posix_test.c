@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "digby_archive_io.h"
+#include "digby_archive.h"
 #include <errno.h>
 #include <glob.h>
 #include <stdlib.h>
@@ -28,7 +29,7 @@ static bool rollback_preserves_unrecorded_file(const struct bp_directory *worksp
     if (!name || chdir(name) || chdir("nested")) return false;
     FILE *note = fopen("note", "w");
     if (!note || fputs("keep", note) < 0 || fclose(note)) return false;
-    const char *error = digby_archive_finish(stage, false);
+    const char *error = digby_archive_finish(stage, false, NULL, NULL);
     bool ok = error && !strcmp(error, "cleanup-stage") && access("owned", F_OK) != 0;
     note = fopen("note", "r");
     char text[8];
@@ -63,7 +64,7 @@ static bool renamed_stage_is_preserved(const struct bp_directory *workspace)
     char *name = stage_name(".brw-unpack-*");
     if (!name || rename(name, "retained")) return false;
     free(name);
-    const char *error = digby_archive_finish(stage, false);
+    const char *error = digby_archive_finish(stage, false, NULL, NULL);
     return error && !strcmp(error, "stage-changed") && !rmdir("retained");
 }
 
@@ -127,6 +128,41 @@ static bool cancellation_discards_flushed_stage(const struct bp_directory *works
     return written && error && !strcmp(error, "cancelled") && access("verified", F_OK) != 0;
 }
 
+static const char *cancel_second_checkpoint(void *context)
+{
+    unsigned *calls = context;
+    return ++*calls >= 2 ? "cancelled" : NULL;
+}
+
+static bool cancellation_discards_archives(const struct bp_directory *workspace)
+{
+    FILE *input = fopen("source", "wb");
+    if (!input) return false;
+    bool written = fputs("keep", input) >= 0;
+    if (fclose(input) || !written) return false;
+    const char *inputs[] = {"source"};
+    struct digby_pack_plan pack = {".", "fixture.tar", "tar", inputs, 1};
+    unsigned calls = 0;
+    const char *error = digby_archive_pack_controlled(&pack, false, cancel_second_checkpoint, &calls);
+    if (!error || strcmp(error, "cancelled") || !access("fixture.tar", F_OK) ||
+        digby_archive_pack(&pack, false)) return false;
+    unsigned char *bytes = NULL;
+    size_t size = 0;
+    if (bp_directory_read(workspace, "fixture.tar", 65536, &bytes, &size)) return false;
+    struct digby_archive_plan unpack = {.workspace = ".", .destination = "unpacked",
+                                        .data = bytes, .size = size};
+    calls = 0;
+    error = digby_archive_extract_controlled(&unpack, false, cancel_second_checkpoint, &calls);
+    free(bytes);
+    if (!error || strcmp(error, "cancelled") || !access("unpacked", F_OK)) return false;
+    char content[5] = {0};
+    input = fopen("source", "rb");
+    if (!input) return false;
+    size_t n = fread(content, 1, sizeof content, input);
+    return !fclose(input) && n == 4 && !strcmp(content, "keep") &&
+           !unlink("source") && !unlink("fixture.tar");
+}
+
 int main(void)
 {
     char root[] = "/tmp/brw-archive-rollback-XXXXXX";
@@ -135,7 +171,8 @@ int main(void)
     if (!workspace) return 1;
     bool ok = rollback_preserves_unrecorded_file(workspace) && renamed_stage_is_preserved(workspace) &&
               pack_root_is_pinned() && pack_preserves_other_writer(workspace) &&
-              pack_reports_moved_directory(workspace) && cancellation_discards_flushed_stage(workspace);
+              pack_reports_moved_directory(workspace) && cancellation_discards_flushed_stage(workspace) &&
+              cancellation_discards_archives(workspace);
     bp_directory_close(workspace);
     if (!ok) {
         fprintf(stderr, "Archive staging contract failed in %s\n", root);

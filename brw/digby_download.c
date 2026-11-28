@@ -32,10 +32,11 @@ static const char *write_chunk(void *context, const unsigned char *bytes, size_t
 
 static const char *check_download_cancelled(void *context)
 {
-    return digby_download_cancelled(context) ? "cancelled" : NULL;
+    return digby_cancel_requested(context) ? "cancelled" : NULL;
 }
 
-const char *digby_download(const struct digby_download_plan *plan, bool preview)
+const char *digby_download_controlled(const struct digby_download_plan *plan, bool preview,
+                                      struct digby_cancel *control)
 {
     const char *error = digby_download_validate(plan);
     if (error) return error;
@@ -48,10 +49,11 @@ const char *digby_download(const struct digby_download_plan *plan, bool preview)
         return error;
     }
 
-    struct digby_download_control *control = NULL;
+    bool own_control = !control;
     struct digby_file_stage *stage = NULL;
     struct download_sink sink = {0};
-    error = digby_download_control_begin(&control);
+    if (own_control) error = digby_cancel_begin(&control);
+    if (!error && digby_cancel_requested(control)) error = "cancelled";
     if (!error) error = digby_file_begin(workspace, plan->destination, &stage, &sink.stream);
     bp_directory_close(workspace);
     if (!error && SHA256Reset(&sink.digest)) error = "digest-failed";
@@ -60,11 +62,16 @@ const char *digby_download(const struct digby_download_plan *plan, bool preview)
     if (!error && SHA256Result(&sink.digest, hash)) error = "digest-failed";
     if (!error && !brw_sha256_digest_matches(hash, plan->sha256)) error = "file-digest-mismatch";
     /* A cancellation observed before publication rolls back only our stage. */
-    if (control && digby_download_cancelled(control)) error = "cancelled";
+    if (control && digby_cancel_requested(control)) error = "cancelled";
     if (stage) {
         const char *finish = digby_file_finish(stage, !error, check_download_cancelled, control);
         if (finish) error = finish;
     }
-    if (control) digby_download_control_end(control);
+    if (own_control && control) digby_cancel_end(control);
     return error;
+}
+
+const char *digby_download(const struct digby_download_plan *plan, bool preview)
+{
+    return digby_download_controlled(plan, preview, NULL);
 }

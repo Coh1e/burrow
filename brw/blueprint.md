@@ -78,6 +78,8 @@ The argument list accepts up to 128 entries, including at most one script refere
 
 The planning runtime has no filesystem, process or network bindings. A bundle may declare up to 128 files. The reader limits the manifest to 128 KiB, each module to 1 MiB, each payload to 64 MiB and loaded member data to 128 MiB. Nested calls, plan size, JavaScript heap, stack and execution time are also bounded. An unavailable capability, invalid import or exceeded planning limit fails before application.
 
+During apply, Ctrl+C or Ctrl+Break requests cancellation. Digby stops before the next step and keeps completed results. Downloads, locked tool fetches, Git transfers and archive operations also check cancellation while working and discard unpublished stages. Digby terminates and reaps a local command it is waiting for and reports that the command may have had side effects. Once a publication has begun, its operation finishes or follows its existing recovery procedure. An SSH command whose remote outcome cannot be confirmed keeps its `unknown` result.
+
 ## Search and replace workspace text
 
 Declare `requires<TAB>search` or `requires<TAB>replace` in the manifest. Search reports `offsets`, including an empty array when nothing matches. Preview reports offsets when it can read the current input. It marks a search after a step that may change the workspace as `check-at-execution`.

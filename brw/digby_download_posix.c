@@ -15,13 +15,6 @@
 
 extern char **environ;
 
-struct digby_download_control {
-    struct sigaction previous_int, previous_term;
-    volatile sig_atomic_t interrupted;
-};
-
-static struct digby_download_control foreground;
-
 /* Run the same lookup for preflight and launch. Empty PATH components search
    the current directory. An unset PATH uses the platform's default search. */
 static bool find_curl(char path[PATH_MAX])
@@ -54,39 +47,6 @@ bool digby_download_available(void)
     return find_curl(path);
 }
 
-static void interrupt_transfer(int signal_number)
-{
-    (void)signal_number;
-    foreground.interrupted = 1;
-}
-
-const char *digby_download_control_begin(struct digby_download_control **out)
-{
-    *out = NULL;
-    struct sigaction action = {0};
-    action.sa_handler = interrupt_transfer;
-    sigemptyset(&action.sa_mask);
-    foreground.interrupted = 0;
-    if (sigaction(SIGINT, &action, &foreground.previous_int)) return "cancel-handler";
-    if (sigaction(SIGTERM, &action, &foreground.previous_term)) {
-        sigaction(SIGINT, &foreground.previous_int, NULL);
-        return "cancel-handler";
-    }
-    *out = &foreground;
-    return NULL;
-}
-
-bool digby_download_cancelled(const struct digby_download_control *control)
-{
-    return control->interrupted != 0;
-}
-
-void digby_download_control_end(struct digby_download_control *control)
-{
-    sigaction(SIGTERM, &control->previous_term, NULL);
-    sigaction(SIGINT, &control->previous_int, NULL);
-}
-
 static int start_curl(const char *executable, const char *url, const int pipe_fd[2], pid_t *pid)
 {
     /* Append the final response code to stdout. --fail alone accepts 3xx.
@@ -106,14 +66,14 @@ static int start_curl(const char *executable, const char *url, const int pipe_fd
     return rc;
 }
 
-static const char *read_response(struct digby_download_control *control, int fd,
+static const char *read_response(struct digby_cancel *control, int fd,
                                  digby_download_write write, void *context)
 {
     enum { CHUNK = 16384, STATUS_BYTES = 3 };
     unsigned char buffer[CHUNK + STATUS_BYTES];
     size_t tail = 0;
     struct pollfd input = {fd, POLLIN, 0};
-    while (!digby_download_cancelled(control)) {
+    while (!digby_cancel_requested(control)) {
         /* A signal may arrive between the flag check and a blocking read. */
         int ready = poll(&input, 1, 100);
         if (ready < 0 && errno != EINTR) return "download-failed";
@@ -133,10 +93,10 @@ static const char *read_response(struct digby_download_control *control, int fd,
     return "cancelled";
 }
 
-const char *digby_download_transfer(struct digby_download_control *control, const char *url,
+const char *digby_download_transfer(struct digby_cancel *control, const char *url,
                                     digby_download_write write, void *context)
 {
-    if (digby_download_cancelled(control)) return "cancelled";
+    if (digby_cancel_requested(control)) return "cancelled";
     char executable[PATH_MAX];
     if (!find_curl(executable)) return "missing-capability";
     int pipe_fd[2];
@@ -153,10 +113,10 @@ const char *digby_download_transfer(struct digby_download_control *control, cons
     int status;
     pid_t waited;
     do {
-        if (error || digby_download_cancelled(control)) kill(pid, SIGKILL);
+        if (error || digby_cancel_requested(control)) kill(pid, SIGKILL);
         waited = waitpid(pid, &status, 0);
     } while (waited < 0 && errno == EINTR);
-    if (digby_download_cancelled(control)) return "cancelled";
+    if (digby_cancel_requested(control)) return "cancelled";
     if (!error && (waited < 0 || !WIFEXITED(status) || WEXITSTATUS(status)))
         error = "download-failed";
     return error;

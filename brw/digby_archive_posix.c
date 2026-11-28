@@ -247,12 +247,14 @@ static bool release_members(struct staged_member *members, int parent)
     return ok;
 }
 
-const char *digby_archive_finish(struct digby_archive_stage *s, bool publish)
+const char *digby_archive_finish(struct digby_archive_stage *s, bool publish,
+                                 const char *(*before_publish)(void *context), void *context)
 {
     const char *error = NULL;
     bool owned = stage_owned(s->dest.parent, s->temporary, s->root);
     if (!owned) error = "stage-changed";
-    else if (publish) {
+    else if (publish && before_publish) error = before_publish(context);
+    if (!error && publish) {
         int status = publish_exclusive(s->dest.parent, s->temporary, &s->dest);
         if (status) error = errno == EEXIST || errno == ENOTEMPTY ? "destination-exists" : "publish-directory";
     }

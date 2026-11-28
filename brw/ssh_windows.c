@@ -1,4 +1,5 @@
 #include "ssh_windows.h"
+#include "digby_download_io.h"
 #include <windows.h>
 #include <bcrypt.h>
 #include <stdio.h>
@@ -22,6 +23,7 @@ static BOOL WINAPI interrupt_ssh(DWORD event)
     if (event != CTRL_C_EVENT && event != CTRL_BREAK_EVENT)
         return FALSE;
     InterlockedExchange(&cancelled, 1);
+    digby_foreground_request_cancel();
     return TRUE;
 }
 

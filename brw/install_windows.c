@@ -9,6 +9,7 @@
 #include <share.h>
 #include <string.h>
 #include "install_windows.h"
+#include "digby_download_io.h"
 #include "source_windows.h"
 #include "paths_windows.h"
 #include "init_windows.h"
@@ -151,6 +152,7 @@ static BOOL WINAPI cancel_install(DWORD event)
     if (event != CTRL_C_EVENT && event != CTRL_BREAK_EVENT)
         return FALSE;
     InterlockedOr(&publish_state, CANCELLED);
+    digby_foreground_request_cancel();
     return TRUE;
 }
 

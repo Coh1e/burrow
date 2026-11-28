@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include "blueprint_lock.h"
+#include "digby_cancel.h"
 #include "install_windows.h"
 #include "paths_windows.h"
 #include "source_windows.h"
@@ -91,7 +92,7 @@ FILE *bp_open_read(const char *path)
     return stream(h, _O_RDONLY, "rb");
 }
 
-const char *bp_atomic_write(const char *path, bp_write_file write, void *context)
+const char *bp_atomic_write(const char *path, bp_write_file write, void *context, struct digby_cancel *control)
 {
     wchar_t *dest = wide_path(path);
     ULONGLONG id;
@@ -111,6 +112,7 @@ const char *bp_atomic_write(const char *path, bp_write_file write, void *context
         if (f) {
             error = write(f, context);
             if (fclose(f) && !error) error = "stage-close";
+            if (!error) error = digby_cancel_checkpoint(control);
             if (!error && !MoveFileExW(stage, dest, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
                 error = "stage-publish";
         }
@@ -121,10 +123,16 @@ const char *bp_atomic_write(const char *path, bp_write_file write, void *context
     return error;
 }
 
-const char *bp_fetch_artifact(const char *location, FILE *file)
+static bool locked_download_cancelled(void)
+{
+    return digby_cancel_requested(NULL);
+}
+
+const char *bp_fetch_artifact(const char *location, FILE *file, struct digby_cancel *control)
 {
     wchar_t *path = wide_path(location);
-    const char *error = path ? brw_download(path, file) : "invalid-location";
+    const char *error = !path ? "invalid-location" : control ?
+        brw_download_with_cancel(path, file, locked_download_cancelled) : brw_download(path, file);
     free(path);
     return error;
 }

@@ -7,42 +7,9 @@
 #include "digby_download.h"
 #include "source_windows.h"
 
-struct digby_download_control { volatile LONG interrupted; };
-static struct digby_download_control foreground;
-
 bool digby_download_available(void)
 {
     return true; /* WinHTTP is linked into this build. */
-}
-
-static BOOL WINAPI interrupt_transfer(DWORD event)
-{
-    if (event != CTRL_C_EVENT && event != CTRL_BREAK_EVENT) return FALSE;
-    InterlockedExchange(&foreground.interrupted, 1);
-    return TRUE;
-}
-
-const char *digby_download_control_begin(struct digby_download_control **out)
-{
-    *out = NULL;
-    InterlockedExchange(&foreground.interrupted, 0);
-    if (!SetConsoleCtrlHandler(interrupt_transfer, TRUE)) return "cancel-handler";
-    *out = &foreground;
-    return NULL;
-}
-
-bool digby_download_cancelled(const struct digby_download_control *control)
-{
-    /* The foreground controller has process lifetime, including during delivery
-       of a console event on a Windows handler thread. */
-    (void)control;
-    return InterlockedCompareExchange(&foreground.interrupted, 0, 0) != 0;
-}
-
-void digby_download_control_end(struct digby_download_control *control)
-{
-    (void)control;
-    SetConsoleCtrlHandler(interrupt_transfer, FALSE);
 }
 
 struct completion {
@@ -192,13 +159,13 @@ done:
 
 static bool foreground_cancelled(void)
 {
-    return digby_download_cancelled(&foreground);
+    return digby_cancel_requested(NULL);
 }
 
-const char *digby_download_transfer(struct digby_download_control *control, const char *url,
+const char *digby_download_transfer(struct digby_cancel *control, const char *url,
                                     digby_download_write write, void *context)
 {
-    if (digby_download_cancelled(control)) return "cancelled";
+    if (digby_cancel_requested(control)) return "cancelled";
     int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, url, -1, NULL, 0);
     if (!size) return "download-url";
     wchar_t *wide = malloc((size_t)size * sizeof *wide);

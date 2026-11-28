@@ -1,5 +1,6 @@
 #define _XOPEN_SOURCE 700
 #include "blueprint_lock.h"
+#include "digby_cancel.h"
 #include "sha.h"
 #include <archive.h>
 #include <archive_entry.h>
@@ -485,13 +486,14 @@ static const char *write_launcher(FILE *file, void *context)
            !fchmod(fileno(file), 0700) ? NULL : "entry-publish";
 }
 
-static const char *publish(const char *path, bp_write_file write, void *context, bool replace);
+static const char *publish(const char *path, bp_write_file write, void *context, bool replace,
+                           struct digby_cancel *control);
 
 static const char *prepare_launcher(const char *directory, const char *target, struct launcher *launcher)
 {
     if (!package_directory(directory)) return "entry-directory";
     if (matching_launcher(target, directory)) return NULL;
-    const char *error = publish(target, write_launcher, launcher, false);
+    const char *error = publish(target, write_launcher, launcher, false, NULL);
     if (error && !strcmp(error, "source-exists"))
         return matching_launcher(target, directory) ? NULL : "entry-conflict";
     return error;
@@ -627,7 +629,8 @@ FILE *bp_open_read(const char *path)
     return f;
 }
 
-static const char *publish(const char *path, bp_write_file write, void *context, bool replace)
+static const char *publish(const char *path, bp_write_file write, void *context, bool replace,
+                           struct digby_cancel *control)
 {
     const char *slash = strrchr(path, '/');
     size_t prefix = slash ? (size_t)(slash - path + 1) : 0;
@@ -643,6 +646,7 @@ static const char *publish(const char *path, bp_write_file write, void *context,
         if (f) {
             error = write(f, context);
             if (fclose(f) && !error) error = "stage-close";
+            if (!error) error = digby_cancel_checkpoint(control);
             if (!error && (replace ? rename(stage, path) : link(stage, path)))
                 error = !replace && errno == EEXIST ? "source-exists" : "stage-publish";
         } else close(fd);
@@ -652,9 +656,9 @@ static const char *publish(const char *path, bp_write_file write, void *context,
     return error;
 }
 
-const char *bp_atomic_write(const char *path, bp_write_file write, void *context)
+const char *bp_atomic_write(const char *path, bp_write_file write, void *context, struct digby_cancel *control)
 {
-    return publish(path, write, context, true);
+    return publish(path, write, context, true, control);
 }
 
 static const char *write_registration(FILE *file, void *context)
@@ -671,7 +675,7 @@ int bp_source_add(const char *name, const char *input)
     if (!error) {
         root = xdg("XDG_CONFIG_HOME", ".config", "burrow/sources", true);
         record = bp_package_child(root, name);
-        error = record ? publish(record, write_registration, catalog, false) : "source-directory";
+        error = record ? publish(record, write_registration, catalog, false, NULL) : "source-directory";
     }
     free(record);
     free(root);
@@ -715,7 +719,7 @@ const char *bp_catalogs(bp_catalog_visit visit, void *context)
     return error;
 }
 
-const char *bp_fetch_artifact(const char *location, FILE *file)
+const char *bp_fetch_artifact(const char *location, FILE *file, struct digby_cancel *control)
 {
     if (location[0] == '/') {
         FILE *input = bp_open_read(location);
@@ -724,6 +728,7 @@ const char *bp_fetch_artifact(const char *location, FILE *file)
         size_t n;
         const char *error = NULL;
         while ((n = fread(bytes, 1, sizeof bytes, input)) != 0) {
+            if ((error = digby_cancel_checkpoint(control))) break;
             if (fwrite(bytes, 1, n, file) != n) { error = "download-stage"; break; }
         }
         if (ferror(input)) error = "download-read";
@@ -740,7 +745,8 @@ const char *bp_fetch_artifact(const char *location, FILE *file)
     posix_spawn_file_actions_destroy(&actions);
     if (rc) return "download-launch";
     int status;
-    while (waitpid(pid, &status, 0) < 0)
-        if (errno != EINTR) return "download-wait";
+    int waited = digby_cancel_wait(pid, &status, control);
+    if (waited < 0) return "download-wait";
+    if (waited > 0) return "cancelled";
     return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? NULL : "download-failed";
 }

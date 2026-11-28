@@ -1,6 +1,9 @@
 #define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include "blueprint_edit.h"
+#include "digby_cancel.h"
+#include <signal.h>
+#include <time.h>
 #include <dirent.h>
 #include <spawn.h>
 #include <sys/wait.h>
@@ -323,8 +326,9 @@ static const char *launch_command(const struct bp_step *s, const char *workspace
     if (rc) return "child-launch";
     if (started) *started = true;
     int status;
-    while (waitpid(child, &status, 0) < 0)
-        if (errno != EINTR) return "child-wait";
+    int waited = digby_cancel_wait(child, &status, s->cancel);
+    if (waited < 0) return "child-wait";
+    if (waited > 0) return "cancelled";
     if (!WIFEXITED(status)) return "child-failed";
     if (exit_code) *exit_code = (unsigned long)WEXITSTATUS(status);
     return WEXITSTATUS(status) && !exit_code ? "child-failed" : NULL;

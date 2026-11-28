@@ -14,6 +14,7 @@ int brw_source_command(const wchar_t *verb, size_t count, const wchar_t **args,
 void brw_json_string(const wchar_t *value);
 /* Destination is caller-owned and positioned at the beginning of an empty file. */
 const char *brw_download(const wchar_t *location, FILE *destination);
+const char *brw_download_with_cancel(const wchar_t *location, FILE *destination, bool (*cancelled)(void));
 /* Streams one HTTP(S) response; returns the sink's error or a static transport error. */
 const char *brw_download_http(const wchar_t *url, digby_download_write write, void *context,
                               bool (*cancelled)(void));
