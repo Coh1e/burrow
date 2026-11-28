@@ -70,6 +70,7 @@ struct bp_step {
     char *search_snapshot; /* Owned text used to report search offsets. */
     char *url, *sha256; /* Owned operands of a download step. */
     char *git_repository; /* Owned source of a Git clone step. */
+    char *git_ref; /* Owned optional fully qualified branch name. */
     char git_commit[BRW_COMMIT_CAP]; /* Actual checked-out SHA-1 after a successful Git step. */
     char *program, **args; /* Owned strings. The staged payload occupies script_arg. */
     char *tool; /* Owned name of the previously declared tool used by this step. */
@@ -148,6 +149,7 @@ const char *bp_validate_text_plan(const char *workspace, const struct bp_plan *p
 const char *bp_apply_step(const char *workspace, const struct bp_step *step);
 #ifdef _WIN32
 const char *bp_git_step(const char *workspace, struct bp_step *step, bool preview);
+const char *bp_git_validate_ref(const char *ref);
 #endif
 /* With apply false, validate without launching or writing exit_code. With apply
    true, execute the command. If exit_code is supplied, normal exits (including

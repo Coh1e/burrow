@@ -356,6 +356,7 @@ const char *digby_run_blueprint(struct bp_plan *plan, const char *workspace, boo
 #ifdef _WIN32
         } else if (s->op == BP_GIT_CLONE || s->op == BP_GIT_PULL) {
             if (!known_from && !ready_after[i]) error = bp_git_step(workspace, s, true);
+            else error = bp_git_validate_ref(s->git_ref);
 #endif
         } else if (s->op == BP_SEARCH) {
             if (!workspace_may_change && preview) error = bp_search_text(workspace, s, &search_remaining);

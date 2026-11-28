@@ -91,7 +91,7 @@ The full CLI uses the same workspace-relative plan. `--workspace` defaults to th
 
 ## Work with a Git repository
 
-Declare `requires<TAB>git-clone` or `requires<TAB>git-pull` in the manifest. The destination `path` is workspace-relative. Clone uses the repository's default branch. Pull uses the checked-out branch's configured upstream and requires a worktree managed by `brw`.
+Declare `requires<TAB>git-clone` or `requires<TAB>git-pull` in the manifest. The destination `path` is workspace-relative. Supply an optional `ref` such as `refs/heads/release/next` (CLI `--ref refs/heads/release/next`). Clone checks out the selected branch or uses the repository's default branch when omitted. Pull requires a worktree managed by `brw`. It reads the selected branch from the configured upstream remote and only advances the checked-out branch by fast-forward. When omitted, pull uses the configured upstream branch. The checked-out branch and its upstream configuration keep their existing names.
 
 Preview checks local prerequisites and reports `remoteStatus: "unverified"`. If an earlier Git step can create or change the worktree, its dependent checks run during application. Each successful applied Git step reports the checked-out SHA-1 as `commit`. A dirty worktree or a non-fast-forward update stops later steps and keeps the current checkout.
 

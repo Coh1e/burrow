@@ -13,6 +13,10 @@
 #include "command_line_windows.h"
 #include "shim_script_windows.h"
 #include <bcrypt.h>
+const char *bp_git_validate_ref(const char *ref)
+{
+    return brw_git_validate_ref(ref);
+}
 
 struct git_worktree_scope { HANDLE tree, metadata; };
 
@@ -71,7 +75,8 @@ const char *bp_git_step(const char *workspace, struct bp_step *step, bool previe
         directory[5] == L':' ? directory + 4 : directory;
     struct git_worktree_scope scope = {tree, metadata};
     char commit[BRW_COMMIT_CAP] = {0};
-    error = brw_git_worktree(repository, git_path, preview, commit, cloning ? NULL : git_scope_matches, &scope);
+    error = brw_git_worktree(repository, git_path, preview, commit, cloning ? NULL : git_scope_matches,
+                             &scope, step->git_ref);
     if (!error && !preview) memcpy(step->git_commit, commit, sizeof commit);
 done:
     if (metadata != INVALID_HANDLE_VALUE) CloseHandle(metadata);
