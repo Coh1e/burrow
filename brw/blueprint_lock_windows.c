@@ -131,8 +131,8 @@ static bool locked_download_cancelled(void)
 const char *bp_fetch_artifact(const char *location, FILE *file, struct digby_cancel *control)
 {
     wchar_t *path = wide_path(location);
-    const char *error = !path ? "invalid-location" : control ?
-        brw_download_with_cancel(path, file, locked_download_cancelled) : brw_download(path, file);
+    const char *error = !path ? "invalid-location" :
+        brw_download(path, file, control ? locked_download_cancelled : brw_cancelled, NULL);
     free(path);
     return error;
 }

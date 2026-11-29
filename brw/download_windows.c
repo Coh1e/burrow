@@ -32,18 +32,15 @@ bool brw_http_location(const wchar_t *location)
     return !_wcsnicmp(location, L"https://", 8) || !_wcsnicmp(location, L"http://", 7);
 }
 
-const char *brw_download_with_cancel(const wchar_t *location, FILE *destination, bool (*cancelled)(void))
+const char *brw_download(const wchar_t *location, FILE *destination, bool (*cancelled)(void),
+                         unsigned *http_status)
 {
     const char *error = brw_http_location(location)
-        ? brw_download_http(location, write_to_file, destination, cancelled) : copy_local(location, destination, cancelled);
+        ? brw_download_http(location, write_to_file, destination, cancelled, http_status)
+        : copy_local(location, destination, cancelled);
     if (cancelled())
         return "cancelled";
     if (!error && (fflush(destination) || fseek(destination, 0, SEEK_SET)))
         return "download-stage";
     return error;
-}
-
-const char *brw_download(const wchar_t *location, FILE *destination)
-{
-    return brw_download_with_cancel(location, destination, brw_cancelled);
 }

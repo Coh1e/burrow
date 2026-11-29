@@ -109,3 +109,44 @@
 两次启动都应输出 `Hello from Burrow!`。Blueprint 预览和执行的 JSON 中，子步骤的来源应包含 `main.mjs[1] > hello.mjs`。示例生成的清单摘要只用于这次自己生成的本地蓝图。使用他人提供的 Blueprint 时，应从独立可信渠道取得预期摘要。
 
 练习完成后可删除开头打印的练习目录。[原生包源格式](../brw/README.md#register-and-use-a-source) · [Blueprint 组合](../brw/blueprint.md)
+
+## ripgrep
+
+GitHub 发布资产的下载地址可能返回 HTTP 302。Burrow 禁用重定向，安装会在下载步骤停止。预览只列出计划，载荷可用性和摘要在安装时检查。
+
+以 ripgrep 15.2.0 为例，从官方发布页下载 `ripgrep-15.2.0-x86_64-pc-windows-msvc.zip`，放在已解压的 `brw.exe` 旁边。在该目录打开新的 Windows PowerShell 窗口。下面的命令使用官方同名 `.zip.sha256` 文件中的摘要校验 ZIP，并用本地文件名登记包源。[ripgrep 15.2.0 官方发布页](https://github.com/BurntSushi/ripgrep/releases/tag/15.2.0)
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$base = 'ripgrep-15.2.0-x86_64-pc-windows-msvc'
+$zip = "$base.zip"
+$sha = '71b2fef860abe467217a538ff31de02f5258807c0129f771846f87bd029aafc5'
+if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $sha) {
+    throw 'ripgrep ZIP 的 SHA-256 校验失败'
+}
+
+$root = Join-Path $env:LOCALAPPDATA ('brw-ripgrep-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $root | Out-Null
+Copy-Item -LiteralPath $zip -Destination (Join-Path $root $zip)
+$catalog = Join-Path $root 'catalog.tsv'
+$row = @('ripgrep','15.2.0','archive',$zip,$sha,"$base/rg.exe") -join "`t"
+[IO.File]::WriteAllText($catalog, "brw-catalog-v1`n$row`n", [Text.UTF8Encoding]::new($false))
+
+$env:XDG_CONFIG_HOME = Join-Path $root 'config'
+$env:XDG_CACHE_HOME = Join-Path $root 'cache'
+$env:XDG_DATA_HOME = Join-Path $root 'data'
+$env:XDG_STATE_HOME = Join-Path $root 'state'
+$env:BRW_BIN_DIR = Join-Path $root 'bin'
+function Run-Brw {
+    & .\brw.exe @args
+    if ($LASTEXITCODE -ne 0) { throw "brw 退出码 $LASTEXITCODE，命令 $args" }
+}
+Run-Brw source add local-tools $catalog
+Run-Brw install local-tools/ripgrep --dry-run --json
+Run-Brw install local-tools/ripgrep --json
+& (Join-Path $env:BRW_BIN_DIR 'ripgrep.exe') --line-number --fixed-strings 'brw-catalog-v1' $catalog
+if ($LASTEXITCODE -ne 0) { throw 'ripgrep 搜索失败' }
+Run-Brw uninstall ripgrep --json
+```
+
+归档内的入口是版本目录下的 `rg.exe`。Burrow 按包名发布 `ripgrep.exe`。搜索应输出 `1:brw-catalog-v1`，卸载应返回 `uninstalled`。练习结束后关闭这个 PowerShell 窗口即可结束本次环境设置。

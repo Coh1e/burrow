@@ -168,6 +168,8 @@ Use package names, versions, local filenames, and entry names made up of ASCII l
 
 Dry-run reads the local catalog and shows the Digby plan. Install reads the catalog again, downloads to a temporary file, verifies SHA-256, stages the payload, and publishes the package and entry through the local install path. A catalog supplies the expected digest and serves as the trust boundary. HTTP redirects are disabled. Ctrl+C or Ctrl+Break requests cancellation up to the start of publication. An in-flight HTTP read may take until the receive timeout to return. A rejected digest or cancelled download reports the failed step in JSON and leaves no installed version or command entry.
 
+For an HTTP 302, `install --json` reports `error: "download-status"`, the failed `step`, numeric `http_status` and a recovery `hint`. The published v0.4.0 CLI omits `http_status` and `hint`. Download the package's archive or executable from the publisher. Verify its SHA-256 against the publisher's checksum. Place the file beside the catalog and use its local filename in the Location field. The Windows example uses the ripgrep ZIP. [Windows ripgrep example](../docs/windows-quickstart.md#ripgrep)
+
 ## Release acceptance
 
 Use the checklist to verify the candidate revision, binaries, platform checks
