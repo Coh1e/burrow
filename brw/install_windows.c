@@ -31,6 +31,7 @@ struct installation {
     FILE *archive;
     bool source;
     bool executable;
+    unsigned http_status;
     bool scoped; /* Only the version directory is needed by a locked action. */
     wchar_t download_stage[PATH_CAP];
     HANDLE lock;
@@ -368,7 +369,7 @@ static const char *download(struct installation *install)
         return "download-stage";
     if (setvbuf(install->archive, NULL, _IONBF, 0))
         return "download-stage";
-    return brw_download(install->package->archive, install->archive);
+    return brw_download(install->package->archive, install->archive, brw_cancelled, &install->http_status);
 }
 
 static bool ordinary_path(const wchar_t *path, bool expect_directory)
@@ -1731,30 +1732,21 @@ const char *brw_install_package(const struct local_package *package,
     return brw_run_lifecycle(DIGBY_INSTALL, package, plan, failed_step);
 }
 
-static const char *run_lifecycle(enum digby_action action, const struct local_package *package,
-                                 const struct digby_plan *plan, size_t *failed_step,
-                                 bool source, bool executable, const wchar_t *dependencies,
-                                 FILE *archive)
+static const char *run_lifecycle(struct installation *install, const struct digby_plan *plan,
+                                 size_t *failed_step)
 {
-    struct installation install = {0};
-    install.package = package;
-    install.dependencies = dependencies;
-    install.action = action;
-    install.source = source;
-    install.executable = executable;
-    install.archive = archive;
     if (failed_step)
         *failed_step = 0;
-    const char *error = digby_execute(plan, run_step, &install, failed_step);
-    if (install.archive)
-        fclose(install.archive);
-    if (install.download_stage[0])
-        remove_stage(install.download_stage);
-    if (install.stage[0])
-        remove_stage(install.stage);
-    if (install.lock && install.lock != INVALID_HANDLE_VALUE)
-        CloseHandle(install.lock);
-    if (source)
+    const char *error = digby_execute(plan, run_step, install, failed_step);
+    if (install->archive)
+        fclose(install->archive);
+    if (install->download_stage[0])
+        remove_stage(install->download_stage);
+    if (install->stage[0])
+        remove_stage(install->stage);
+    if (install->lock && install->lock != INVALID_HANDLE_VALUE)
+        CloseHandle(install->lock);
+    if (install->source)
         InterlockedAnd(&publish_state, ~PUBLISHING);
     return error;
 }
@@ -1762,21 +1754,30 @@ static const char *run_lifecycle(enum digby_action action, const struct local_pa
 const char *brw_run_lifecycle(enum digby_action action, const struct local_package *package,
                              const struct digby_plan *plan, size_t *failed_step)
 {
-    return run_lifecycle(action, package, plan, failed_step, false, false, NULL, NULL);
+    struct installation install = {.action = action, .package = package};
+    return run_lifecycle(&install, plan, failed_step);
 }
 
 const char *brw_install_with_dependencies(const struct local_package *package, bool executable,
                                           const wchar_t *dependencies,
-                                          const struct digby_plan *plan, size_t *failed_step)
+                                          const struct digby_plan *plan, size_t *failed_step,
+                                          unsigned *http_status)
 {
-    return run_lifecycle(DIGBY_INSTALL, package, plan, failed_step, true, executable, dependencies, NULL);
+    struct installation install = {.action = DIGBY_INSTALL, .package = package, .source = true,
+                                   .executable = executable, .dependencies = dependencies};
+    const char *error = run_lifecycle(&install, plan, failed_step);
+    if (http_status)
+        *http_status = error && !strcmp(error, "download-status") ? install.http_status : 0;
+    return error;
 }
 
 const char *brw_install_stream(const struct local_package *package, bool executable, FILE *payload)
 {
     if (!payload) return "archive-open";
     const struct digby_plan plan = digby_install_plan();
-    return run_lifecycle(DIGBY_INSTALL, package, &plan, NULL, true, executable, NULL, payload);
+    struct installation install = {.action = DIGBY_INSTALL, .package = package, .source = true,
+                                   .executable = executable, .archive = payload};
+    return run_lifecycle(&install, &plan, NULL);
 }
 
 /* A stage and an installed directory have different file identities. Compare

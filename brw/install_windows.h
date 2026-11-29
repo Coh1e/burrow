@@ -47,10 +47,12 @@ void brw_end_source_install(void);
 const char *brw_check_uninstall(const wchar_t *name, wchar_t dependent[BRW_PACKAGE_NAME_CAP]);
 /* Borrows validated inputs for the call under the package mutation lock. Closes
    all stage handles. Returns NULL or a static error. If supplied, failed_step
-   is zero-based and initialized to zero before execution. */
+   is zero-based and initialized to zero before execution. On download-status,
+   optional http_status receives the rejected response code, or zero if unknown. */
 const char *brw_install_with_dependencies(const struct local_package *package, bool executable,
                                           const wchar_t *dependencies,
-                                          const struct digby_plan *plan, size_t *failed_step);
+                                          const struct digby_plan *plan, size_t *failed_step,
+                                          unsigned *http_status);
 /* Consumes an open binary payload positioned at offset zero. Caller holds the
    package mutation lock and has validated the package as a source package. */
 const char *brw_install_stream(const struct local_package *package, bool executable, FILE *payload);

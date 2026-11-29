@@ -66,7 +66,7 @@ static bool content_length(HINTERNET request, uint64_t *size, bool *known)
 }
 
 const char *brw_download_http(const wchar_t *url, digby_download_write write, void *context,
-                              bool (*cancelled)(void))
+                              bool (*cancelled)(void), unsigned *http_status)
 {
     URL_COMPONENTS parts = {0};
     parts.dwStructSize = sizeof parts;
@@ -124,8 +124,13 @@ const char *brw_download_http(const wchar_t *url, digby_download_write write, vo
         goto done;
     DWORD status, length = sizeof status;
     if (!WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                             WINHTTP_HEADER_NAME_BY_INDEX, &status, &length, WINHTTP_NO_HEADER_INDEX) ||
-        status != 200) {
+                             WINHTTP_HEADER_NAME_BY_INDEX, &status, &length, WINHTTP_NO_HEADER_INDEX)) {
+        if (http_status) *http_status = 0;
+        error = "download-status";
+        goto done;
+    }
+    if (status != 200) {
+        if (http_status) *http_status = (unsigned)status;
         error = "download-status";
         goto done;
     }
@@ -172,7 +177,7 @@ const char *digby_download_transfer(struct digby_cancel *control, const char *ur
     if (!wide) return "out-of-memory";
     const char *error = "download-url";
     if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, url, -1, wide, size))
-        error = brw_download_http(wide, write, context, foreground_cancelled);
+        error = brw_download_http(wide, write, context, foreground_cancelled, NULL);
     free(wide);
     if (error && (!strcmp(error, "download-connect") || !strcmp(error, "download-status") ||
                   !strcmp(error, "download-read"))) return "download-failed";

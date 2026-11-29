@@ -382,7 +382,8 @@ static const char *scan_sources(const wchar_t *root, struct selection *selection
     return error;
 }
 
-static const char *run_match(const struct match *match, const struct digby_plan *plan, size_t *step)
+static const char *run_match(const struct match *match, const struct digby_plan *plan, size_t *step,
+                             unsigned *http_status)
 {
     wchar_t location[PATH_CAP], base[PATH_CAP];
     const struct native_package *native = &match->package;
@@ -399,7 +400,7 @@ static const char *run_match(const struct match *match, const struct digby_plan 
     }
     struct local_package package = {native->name, native->version, input, native->sha256, native->entry};
     const char *error = brw_install_with_dependencies(&package, native->kind == NATIVE_EXECUTABLE,
-                                                       native->depends_text, plan, step);
+                                                       native->depends_text, plan, step, http_status);
     if (error)
         ++*step;
     return error;
@@ -481,6 +482,39 @@ const char *brw_visit_catalogs(brw_catalog_visitor visitor, void *context)
     return error ? error : scan_sources(root, &selection, false);
 }
 
+static void report_install_failure(const struct dependency_plan *plan, bool json, bool preview,
+                                   const char *error, size_t step, unsigned http_status,
+                                   const char *redirect_payload)
+{
+    bool has_dependencies = *plan->target->package.dependencies != 0;
+    const wchar_t *package = *plan->problem ? plan->problem : plan->target->package.name;
+    if (json) {
+        fputs("{\"status\":\"failed\",", stdout);
+        if (!has_dependencies) {
+            brw_print_plan_operations(&plan->operations, true, preview);
+            putchar(',');
+        }
+        printf("\"error\":\"%s\",\"step\":%zu", error, step);
+        if (has_dependencies) {
+            fputs(",\"package\":", stdout);
+            brw_json_string(package);
+        }
+        if (http_status) printf(",\"http_status\":%u", http_status);
+    } else {
+        fprintf(stderr, "brw: %s", error);
+        if (has_dependencies) fprintf(stderr, " (%ls)", package);
+        if (http_status) fprintf(stderr, " (HTTP %u)", http_status);
+    }
+    if (redirect_payload) {
+        fprintf(json ? stdout : stderr, "%sRedirects are disabled. Download the %s. Verify its SHA-256 "
+                "against the publisher's checksum. Place the file beside your local source catalog. "
+                "Set Location to the filename. Run the install again.%s",
+                json ? ",\"hint\":\"" : "\n", redirect_payload, json ? "\"" : "");
+    }
+    if (json) puts("}");
+    else fputc('\n', stderr);
+}
+
 static int install_match(const wchar_t *root, struct match *target, bool json, bool preview)
 {
     struct dependency_plan plan = {.root = root, .target = target, .operations = digby_source_install_plan()};
@@ -491,6 +525,8 @@ static int install_match(const wchar_t *root, struct match *target, bool json, b
     if (!error)
         error = resolve_dependencies(&plan, target, 0);
     size_t step = 0;
+    unsigned http_status = 0;
+    const char *redirect_payload = NULL;
     bool has_dependencies = *target->package.dependencies != 0;
     /* Reject the main package before installing any of its dependencies. */
     if (!error && has_dependencies && brw_is_installed(target->package.name))
@@ -500,28 +536,22 @@ static int install_match(const wchar_t *root, struct match *target, bool json, b
         if (!cancellable)
             error = "cancel-handler";
         for (struct match *item = plan.order; !error && item; item = item->install_next) {
-            error = run_match(item, &plan.operations, &step);
-            if (error)
+            error = run_match(item, &plan.operations, &step, &http_status);
+            if (error) {
                 wcscpy(plan.problem, item->package.name);
+                if (http_status == 302)
+                    redirect_payload = item->package.kind == NATIVE_ARCHIVE ? "ZIP or other archive" : "executable";
+            }
         }
         if (cancellable)
             brw_end_source_install();
     }
     if (locked)
         brw_end_package_changes();
-    if (!has_dependencies || (!error && !preview)) {
-        free_matches(plan.catalog.first);
-        return brw_report_plan(json, preview, "installed", &plan.operations, error, step);
-    }
-    if (error) {
-        if (json) {
-            printf("{\"status\":\"failed\",\"error\":\"%s\",\"step\":%zu,\"package\":", error, step);
-            brw_json_string(*plan.problem ? plan.problem : target->package.name);
-            puts("}");
-        } else {
-            fprintf(stderr, "brw: %s (%ls)\n", error,
-                    *plan.problem ? plan.problem : target->package.name);
-        }
+    if (error && (has_dependencies || http_status)) {
+        report_install_failure(&plan, json, preview, error, step, http_status, redirect_payload);
+    } else if (!has_dependencies || !preview) {
+        brw_report_plan(json, preview, "installed", &plan.operations, error, step);
     } else if (json) {
         fputs("{\"status\":\"planned\",", stdout);
         brw_print_plan_operations(&plan.operations, true, true);

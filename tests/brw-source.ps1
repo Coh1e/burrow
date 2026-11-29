@@ -1,4 +1,4 @@
-# Red when: a catalog cannot be searched, safe archives fail to install, or rejected downloads become visible.
+# Red when: catalog installs fail, redirects are followed or lack recovery guidance, or rejected downloads become visible.
 param([string] $Brw, [string] $Fixture, [string] $Scratch, [string] $CancelRunner)
 $ErrorActionPreference = 'Stop'
 
@@ -74,17 +74,18 @@ $catalog = Join-Path $root 'catalog.tsv'
     "cancelled`t1.0`texe`thttp://127.0.0.1:$port/slow.exe`t$exeHash`tpayload.exe"
 ) | Set-Content -LiteralPath $catalog -Encoding ASCII
 
-function Invoke-HttpInstall([switch] $Cancel) {
+function Invoke-HttpInstall([switch] $Cancel, [int] $Status = 200, [switch] $Text, [string] $Package = 'remote') {
     $start = New-Object Diagnostics.ProcessStartInfo
     $start.UseShellExecute = $false
     $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $Text.IsPresent
     $start.FileName = $Brw
-    $start.Arguments = 'install remote --json'
-    $target = '/package.zip?fixture=1'
+    $start.Arguments = "install $Package"
+    if (!$Text) { $start.Arguments += ' --json' }
+    $target = if ($Cancel -or $Package -eq 'cancelled') { '/slow.exe' } else { '/package.zip?fixture=1' }
     if ($Cancel) {
         $start.FileName = $CancelRunner
         $start.Arguments = '"{0}" "{1}"' -f $Brw, $marker
-        $target = '/slow.exe'
     }
     $child = [Diagnostics.Process]::Start($start)
     $connection = $null
@@ -100,6 +101,42 @@ function Invoke-HttpInstall([switch] $Cancel) {
         $reader = New-Object IO.StreamReader ($stream, [Text.Encoding]::ASCII)
         if ($reader.ReadLine() -notlike "GET $target HTTP/*") { throw "Unexpected request for $target" }
         do { $header = $reader.ReadLine() } while ($header)
+        if ($Status -ne 200) {
+            $response = if ($Status -eq 302) {
+                "HTTP/1.1 302 Found`r`nLocation: http://127.0.0.1:$port/final.zip`r`n"
+            } else {
+                "HTTP/1.1 404 Not Found`r`n"
+            }
+            $response += "Content-Length: 0`r`nConnection: close`r`n`r`n"
+            $headers = [Text.Encoding]::ASCII.GetBytes($response)
+            $stream.Write($headers, 0, $headers.Length)
+            $connection.Close()
+            if (!$child.WaitForExit(5000) -or $listener.Pending()) { throw 'Extra request or install timed out' }
+            if ($child.ExitCode -ne 1) { throw "Expected install failure for HTTP $Status" }
+            $output = $child.StandardOutput.ReadToEnd()
+            if ($Text) {
+                $hint = $child.StandardError.ReadToEnd()
+                Write-Host $hint
+                if ($hint -notmatch "HTTP $Status") { throw "Diagnostic missing HTTP $Status" }
+            } else {
+                Write-Host $output
+                $result = $output | ConvertFrom-Json
+                if ($result.status -ne 'failed' -or $result.error -ne 'download-status' -or
+                    $result.step -ne 1 -or $result.http_status -isnot [ValueType] -or $Status -ne $result.http_status) {
+                    throw "Expected a structured download failure with HTTP status $Status"
+                }
+                if ($Package -eq 'remote-app' -and $result.package -ne 'remote') { throw 'Failed dependency missing' }
+                $hint = $result.hint
+                if ($Status -ne 302 -and $hint) { throw 'Unrelated HTTP error reported redirect guidance' }
+            }
+            if ($Status -eq 302) {
+                $payload = if ($Package -eq 'cancelled') { 'executable' } else { 'ZIP' }
+                if (!$hint -or $hint -notmatch "(?s)download.*$payload.*verify.*SHA-256.*local.*(?:catalog|source)") {
+                    throw "Redirect diagnostic missing the local $payload recovery steps"
+                }
+            }
+            return
+        }
         $bytes = [IO.File]::ReadAllBytes($zipPath)
         $length = $bytes.Length
         if ($Cancel) {
@@ -253,6 +290,16 @@ try {
         throw 'Cancelled package became visible'
     }
     if (@(Get-ChildItem -LiteralPath $cache -Force).Count) { throw 'Download staging leaked' }
+    Add-Content -LiteralPath $catalog -Encoding ASCII -Value "remote-app`t1`texe`tpayload.exe`t$exeHash`tpayload.exe`tremote"
+    Invoke-HttpInstall -Status 302
+    Invoke-HttpInstall -Status 302 -Text
+    Invoke-HttpInstall -Status 302 -Package 'remote-app'
+    Invoke-HttpInstall -Status 302 -Package 'cancelled'
+    Invoke-HttpInstall -Status 404
+    if ((Invoke-Brw 0 @('list')).packages.Count -or (Test-Path -LiteralPath (Join-Path $packageRoot 'remote')) -or
+        (Test-Path -LiteralPath (Join-Path $root '.local/bin/remote.exe')) -or @(Get-ChildItem -LiteralPath $cache -Force).Count) {
+        throw 'Redirected download left package, command entry or staged files'
+    }
     Invoke-HttpInstall
     Invoke-Brw 0 @('install', 'tool') | Out-Null
     Invoke-Brw 0 @('install', 'packed') | Out-Null
