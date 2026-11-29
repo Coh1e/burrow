@@ -10,12 +10,18 @@
 static bool inject_after_reap;
 static bool injected;
 static bool blocking_on_entry;
+static bool download_child_killed_and_reaped;
 
 /* Only the two production objects call this wrapper. Inject the interrupt at
    the edges of waitpid so these regressions do not depend on scheduling. */
 pid_t fixture_waitpid(pid_t child, int *status, int options)
 {
-    if (injected) return waitpid(child, status, options);
+    if (injected) {
+        pid_t result = waitpid(child, status, options);
+        if (!inject_after_reap && result == child)
+            download_child_killed_and_reaped = WIFSIGNALED(*status) && WTERMSIG(*status) == SIGKILL;
+        return result;
+    }
     injected = true;
     if (inject_after_reap) {
         pid_t result = waitpid(child, status, 0);
@@ -55,7 +61,8 @@ int main(int argc, char **argv)
         || digby_cancel_begin(&control)) goto cleanup;
     const char *error = digby_download_transfer(control, "http://localhost/", ignore_bytes, NULL);
     digby_cancel_end(control);
-    if (!injected || blocking_on_entry || !error || strcmp(error, "cancelled")) {
+    if (!injected || blocking_on_entry || !download_child_killed_and_reaped
+        || !error || strcmp(error, "cancelled")) {
         fputs("EOF before child exit did not enter a cancellable wait\n", stderr);
         goto cleanup;
     }
