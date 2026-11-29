@@ -6,6 +6,8 @@
 
 Windows 11 x64 原生版的交付文件为 `brw-windows-x64.zip`。从同一发布页面下载 ZIP 和 `SHA256SUMS`，用 `Get-FileHash -Algorithm SHA256 .\brw-windows-x64.zip` 核对摘要。解压后在该目录运行 `./brw.exe list`，并保留随包许可文件。[GitHub Releases](https://github.com/Coh1e/burrow/releases)
 
+首次使用可以从 [Windows 快速入门](docs/windows-quickstart.md) 开始。示例会生成一个本地包源，并用同一个包演示 CLI 和 Blueprint。
+
 ## 构建与测试
 
 在 Windows 上将 MinGW-w64 与 CMake 3.25 或更高版本加入 PATH。在仓库根目录打开 Windows PowerShell 5.1，预置固定依赖并构建、测试。
