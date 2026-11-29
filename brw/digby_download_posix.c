@@ -111,11 +111,8 @@ const char *digby_download_transfer(struct digby_cancel *control, const char *ur
     const char *error = read_response(control, pipe_fd[0], write, context);
     close(pipe_fd[0]);
     int status;
-    pid_t waited;
-    do {
-        if (error || digby_cancel_requested(control)) kill(pid, SIGKILL);
-        waited = waitpid(pid, &status, 0);
-    } while (waited < 0 && errno == EINTR);
+    if (error) kill(pid, SIGKILL);
+    int waited = digby_cancel_wait(pid, &status, control);
     if (digby_cancel_requested(control)) return "cancelled";
     if (!error && (waited < 0 || !WIFEXITED(status) || WEXITSTATUS(status)))
         error = "download-failed";

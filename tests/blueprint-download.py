@@ -271,12 +271,14 @@ def exercise_missing_curl(brw, root, server):
         assert server.connections() == connections, "missing transport attempted a connection"
 
 
-def exercise_cancel_running_step(brw, root):
+def exercise_cancel_running_step(brw, root, foreground_group=False):
     work, kit = root / "workspace", root / "kit"
     for directory in (work, kit, root / "temp"):
         directory.mkdir(parents=True, exist_ok=True)
-    child_script = ("from pathlib import Path\nimport signal, time\n"
+    child_script = ("from pathlib import Path\nimport os, signal, time\n"
                     "if hasattr(signal, 'SIGBREAK'): signal.signal(signal.SIGBREAK, signal.SIG_IGN)\n"
+                    + ("signal.signal(signal.SIGINT, signal.SIG_DFL)\n" if foreground_group else "")
+                    + "Path('pid').write_text(str(os.getpid()))\n"
                     "Path('started').touch()\n"
                     "while not Path('release').exists(): time.sleep(0.01)\n").encode()
     steps = [{"op": "run", "program": sys.executable, "args": [{"payload": "wait.py"}]},
@@ -293,7 +295,7 @@ def exercise_cancel_running_step(brw, root):
     if os.name == "nt":
         args = [brw.with_name("brw_test_cancel.exe"), brw, marker, *args[1:]]
     with subprocess.Popen(args, cwd=root, env=fixture_env(root), stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE) as process:
+                          stderr=subprocess.PIPE, start_new_session=foreground_group) as process:
         try:
             deadline = time.monotonic() + 10
             while not (work / "started").exists() and process.poll() is None and time.monotonic() < deadline:
@@ -301,6 +303,24 @@ def exercise_cancel_running_step(brw, root):
             assert (work / "started").exists(), "first step did not start"
             if os.name == "nt":
                 marker.touch()
+            elif foreground_group:
+                child_pid = int((work / "pid").read_text())
+                process.send_signal(signal.SIGSTOP)
+                _, status = os.waitpid(process.pid, os.WUNTRACED)
+                assert os.WIFSTOPPED(status)
+                try:
+                    os.killpg(process.pid, signal.SIGINT)
+                    deadline = time.monotonic() + 10
+                    while time.monotonic() < deadline:
+                        state = subprocess.run(["ps", "-o", "stat=", "-p", str(child_pid)],
+                                               capture_output=True, text=True, timeout=3)
+                        if state.stdout.strip().startswith("Z"):
+                            break
+                        time.sleep(0.01)
+                    else:
+                        raise AssertionError("foreground child did not exit on Ctrl+C")
+                finally:
+                    process.send_signal(signal.SIGCONT)
             else:
                 process.send_signal(signal.SIGINT)
             out, err = process.communicate(timeout=15)
@@ -356,6 +376,8 @@ if __name__ == "__main__":
             print(f"{scenario}: CLI and Blueprint passed")
         exercise_cancel_running_step(brw, Path(directory) / "cancel-running-step")
         if os.name == "posix":
+            exercise_cancel_running_step(brw, Path(directory) / "cancel-foreground-group",
+                                         foreground_group=True)
             exercise_missing_curl(brw, Path(directory) / "missing-curl", server)
             print("missing curl: CLI and Blueprint refused before workspace writes")
         exercise_cancel_locked_tool(brw, Path(directory) / "cancel-locked-tool", server)
