@@ -26,8 +26,8 @@
         Invoke-WebRequest -UseBasicParsing "$release/brw-windows-x64.zip" -OutFile $zip
         Invoke-WebRequest -UseBasicParsing "$release/SHA256SUMS" -OutFile $sums
     }
-    $match = [regex]::Match((Get-Content -Raw $sums), '(?m)^([0-9a-fA-F]{64})[ \t]+brw-windows-x64\.zip\r?$')
-    if (!$match.Success -or (Get-FileHash $zip).Hash -ne $match.Groups[1].Value) {
+    $match = [regex]::Match((Get-Content -Raw -LiteralPath $sums), '(?m)^([0-9a-fA-F]{64})[ \t]+brw-windows-x64\.zip\r?$')
+    if (!$match.Success -or (Get-FileHash -LiteralPath $zip).Hash -ne $match.Groups[1].Value) {
         throw '交付 ZIP 的 SHA-256 校验失败'
     }
     $delivery = Join-Path $root 'delivery'
@@ -59,7 +59,7 @@
         Write-Utf8 (Join-Path $catalog 'hello.cmd') "@echo off`r`necho Hello from Burrow!`r`n"
         & "$env:SystemRoot\System32\tar.exe" -cf (Join-Path $catalog 'hello.tar') -C $catalog hello.cmd
         if ($LASTEXITCODE -ne 0) { throw '系统 tar 创建归档失败' }
-        $payloadSha = (Get-FileHash (Join-Path $catalog 'hello.tar')).Hash.ToLowerInvariant()
+        $payloadSha = (Get-FileHash -LiteralPath (Join-Path $catalog 'hello.tar')).Hash.ToLowerInvariant()
         $row = @('hello','1.0','archive','hello.tar',$payloadSha,'hello.cmd') -join "`t"
         $catalogPath = Join-Path $catalog 'catalog.tsv'
         Write-Utf8 $catalogPath "brw-catalog-v1`n$row`n"
@@ -68,14 +68,14 @@
         Run-Brw source add quickstart $catalogPath --json
         $shim = Join-Path $env:BRW_BIN_DIR 'hello.exe'
         Run-Brw install quickstart/hello --dry-run --json
-        if ((Test-Path $shim) -or (Run-Brw list --json | ConvertFrom-Json).packages.Count -ne 0) {
+        if ((Test-Path -LiteralPath $shim) -or (Run-Brw list --json | ConvertFrom-Json).packages.Count -ne 0) {
             throw '预览后出现了安装记录或命令入口'
         }
         Run-Brw install quickstart/hello --json
         & $shim
         if ($LASTEXITCODE -ne 0) { throw 'CLI 安装的命令入口启动失败' }
         Run-Brw uninstall hello --json
-        if ((Test-Path $shim) -or (Run-Brw list --json | ConvertFrom-Json).packages.Count -ne 0) {
+        if ((Test-Path -LiteralPath $shim) -or (Run-Brw list --json | ConvertFrom-Json).packages.Count -ne 0) {
             throw '卸载后仍有安装记录或命令入口'
         }
 
@@ -84,17 +84,17 @@
         $child = Join-Path $kit 'hello.mjs'
         Write-Utf8 $main 'export default () => [{op:"include",module:"./hello.mjs",args:{name:"hello"}}];'
         Write-Utf8 $child 'export const inputs=["name"]; export default ({name}) => [{op:"tool",registry:"quickstart",name,version:"1.0"},{op:"default",tool:name}];'
-        $mainSha = (Get-FileHash $main).Hash.ToLowerInvariant()
-        $childSha = (Get-FileHash $child).Hash.ToLowerInvariant()
+        $mainSha = (Get-FileHash -LiteralPath $main).Hash.ToLowerInvariant()
+        $childSha = (Get-FileHash -LiteralPath $child).Hash.ToLowerInvariant()
         $manifest = Join-Path $kit 'blueprint.manifest'
         $lines = @('brw-blueprint-v1',"entry`tmain.mjs","platform`twindows","arch`tx86_64",
                    "requires`ttool","requires`tdefault","module`tmain.mjs`t$mainSha","module`thello.mjs`t$childSha")
         Write-Utf8 $manifest (($lines -join "`n") + "`n")
-        $manifestSha = (Get-FileHash $manifest).Hash.ToLowerInvariant()
+        $manifestSha = (Get-FileHash -LiteralPath $manifest).Hash.ToLowerInvariant()
         $options = @($kit,'--sha256',$manifestSha,'--workspace',$project,'--json')
         Run-Brw blueprint lock @options
         Run-Brw blueprint preview @options
-        if (Test-Path $shim) { throw 'Blueprint 预览创建了命令入口' }
+        if (Test-Path -LiteralPath $shim) { throw 'Blueprint 预览创建了命令入口' }
         Run-Brw blueprint apply @options
         & $shim
         if ($LASTEXITCODE -ne 0) { throw 'Blueprint 创建的命令入口启动失败' }
