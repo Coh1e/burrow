@@ -4,7 +4,7 @@
 
 ## 安装
 
-Windows 11 x64 原生版处于候选验收阶段。如果已取得候选 ZIP，请核对摘要，解压后在该目录运行 `./brw.exe list`。包内包含可执行文件和许可文件。[候选摘要与验收记录](docs/native-release-acceptance.md)
+Windows 11 x64 原生版的交付文件为 `brw-windows-x64.zip`。从同一发布页面下载 ZIP 和 `SHA256SUMS`，用 `Get-FileHash -Algorithm SHA256 .\brw-windows-x64.zip` 核对摘要。解压后在该目录运行 `./brw.exe list`，并保留随包许可文件。[GitHub Releases](https://github.com/Coh1e/burrow/releases)
 
 ## 构建与测试
 

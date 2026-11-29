@@ -51,7 +51,8 @@ int digby_cancel_wait(pid_t child, int *status, const struct digby_cancel *contr
     bool interrupted = false;
     for (;;) {
         pid_t waited = waitpid(child, status, control && !interrupted ? WNOHANG : 0);
-        if (waited == child) break;
+        if (waited == child)
+            return interrupted || (control && digby_cancel_requested(control)) ? 1 : 0;
         if (waited < 0 && errno != EINTR) return -1;
         if (control && !interrupted && digby_cancel_requested(control)) {
             if (kill(child, SIGKILL) && errno != ESRCH) return -1;
@@ -61,6 +62,4 @@ int digby_cancel_wait(pid_t child, int *status, const struct digby_cancel *contr
             nanosleep(&interval, NULL);
         }
     }
-    if (interrupted) return 1;
-    return 0;
 }
