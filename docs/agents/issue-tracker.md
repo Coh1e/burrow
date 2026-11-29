@@ -18,6 +18,16 @@ Infer the repo from `git remote -v`; `gh` does this automatically when run insid
 
 File issues only into the user's own repo. Never file into `mattpocock/skills` (the repo these skills come from) unless the user owns it. In a fork, `gh` can default to the upstream parent, so before the first `gh issue create` of a session, check the target with `gh repo view --json nameWithOwner` and confirm it with the user if it is not their repo.
 
+## Implementation sub-issue acceptance
+
+Add one row per specification requirement when opening a sub-issue. Link to the requirement, give the rerun command and describe the observable pass condition. Record `待跑` for pending checks or `人工后置` for deferred manual acceptance.
+
+| Specification | Rerun command | Pass condition | Evidence |
+| --- | --- | --- | --- |
+| [#119 cooperative cancellation](https://github.com/Coh1e/burrow/issues/119) | `ctest --test-dir <build> -R '^blueprint_download$' --no-tests=error --output-on-failure` | Interrupt a running local Blueprint command. The process is reaped, the report identifies the cancelled step and its possible side effects, and the following write does not run. | `待跑` |
+
+After validation, update the same row with the tested commit SHA, host, and log link. Keep deferred acceptance explicit until its evidence arrives. In the PR, link to the issue and reuse the relevant rows. During spec review, check each row against both the source requirement and the test assertions.
+
 ## Pull requests as a triage surface
 
 **PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_
