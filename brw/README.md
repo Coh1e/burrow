@@ -57,6 +57,19 @@ On Windows 11 x64, MinGW-w64 GCC/G++ 16.2 built the Release Blueprint with
 the module enabled. `ctest --test-dir .local/133-win-on --output-on-failure`
 passed all 16 tests, including cross-volume recovery. [Windows transcript](../docs/history/digby-133/windows-ctest.txt)
 
+For local Windows diagnosis, run `ctest` from the configured toolchain's PATH via
+`./scripts/test-brw-windows.ps1 -BuildDirectory <build> -TestName blueprint_cli`.
+Omit `-TestName` to run the full suite. The script prints the configured PowerShell
+and temporary paths, then returns the CTest exit code.
+
+Save the first failure log. Use separate, clean build directories for the known
+baseline and candidate. Rerun the same named test in each with the same toolchain,
+permissions, working directory, `TEMP` and `TMP` conditions, and fixture inputs.
+Record both commit SHAs and logs. If both fail for the same reason, investigate
+their shared prerequisites first. If only the candidate fails consistently,
+investigate a product regression. If repetitions disagree, record an intermittent
+failure with cause undetermined and keep the first failure evidence.
+
 The hosted Ubuntu runner skipped the private ramfs mount and 9p case-metadata
 tests. On Ubuntu 26.04 under WSL2, both ran and passed with
 `ctest --test-dir .local/133-linux-c -V -R "^blueprint_cli_(ramfs|unknown_case)$"`.
